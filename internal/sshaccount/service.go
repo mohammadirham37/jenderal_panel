@@ -456,10 +456,20 @@ func (s *Service) GrantWebsite(ctx context.Context, username, webUser string) er
 		}
 	}
 	if s.setfaclAvailable(ctx) {
-		if err := s.runSudoOK(ctx, "setfacl", "-R", "-m", "u:"+username+":rwX", siteHome); err != nil {
+		// The site account gets a named entry too. Files the panel account
+		// creates (git merge, npm run build, artisan optimize over SSH) take
+		// their modes from the default ACL, whose owning-group entry was
+		// copied from the directory mode at grant time (often --- or r--);
+		// umask and chmod g+rw do not reach it (chmod only moves the mask).
+		// Without the entry PHP-FPM could not read e.g.
+		// bootstrap/cache/config.php and the site answered 500 until the
+		// next ownership resync. Widening the group entry instead would also
+		// open the www-data-group boundaries (home, app, public) to nginx.
+		entries := "u:" + username + ":rwX,u:" + webUser + ":rwX"
+		if err := s.runSudoOK(ctx, "setfacl", "-R", "-m", entries, siteHome); err != nil {
 			return fmt.Errorf("grant site ACL: %w", err)
 		}
-		if err := s.runSudoOK(ctx, "setfacl", "-R", "-d", "-m", "u:"+username+":rwX", siteHome); err != nil {
+		if err := s.runSudoOK(ctx, "setfacl", "-R", "-d", "-m", entries, siteHome); err != nil {
 			return fmt.Errorf("grant default site ACL: %w", err)
 		}
 	} else {

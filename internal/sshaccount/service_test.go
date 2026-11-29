@@ -554,3 +554,43 @@ func (f *fakeSSHExecutor) RunSudoWithEnv(ctx context.Context, env map[string]str
 func (f *fakeSSHExecutor) RunSudoWithInputStreamEnv(ctx context.Context, env map[string]string, stdin io.Reader, stderrW io.Writer, name string, args ...string) (int, error) {
 	return f.RunSudoWithInputStream(ctx, stdin, stderrW, name, args...)
 }
+
+// Files the SSH account creates (git merge, npm run build, artisan optimize)
+// take their modes from the default ACL, whose owning-group entry may be ---:
+// the site account (PHP-FPM) needs its own named entries, current and
+// default, or Laravel answers 500 on an unreadable bootstrap/cache/config.php.
+func TestGrantWebsiteGivesTheSiteAccountNamedACLs(t *testing.T) {
+	db := setupSSHTestDB(t)
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := db.Exec(
+		`INSERT INTO websites (id, domain, app_type, php_version, document_root, web_user, status, created_by, created_at, updated_at)
+		 VALUES ('w-1', 'deploy.example.com', 'laravel', '8.4', '/home/web_deploy_example/app/public', 'web_deploy_example', 'active', 'u-admin', ?, ?)`,
+		now, now,
+	); err != nil {
+		t.Fatalf("seed website: %v", err)
+	}
+	fake := &fakeSSHExecutor{setfaclPre: true}
+	svc := NewService(db, fake, audit.NewService(setupSSHTestDB(t)))
+	if err := svc.Provision(context.Background(), "u-admin"); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+
+	want := map[string]bool{
+		"setfacl -R -m u:admin:rwX,u:web_deploy_example:rwX /home/web_deploy_example":    false,
+		"setfacl -R -d -m u:admin:rwX,u:web_deploy_example:rwX /home/web_deploy_example": false,
+	}
+	for _, call := range fake.calls {
+		joined := strings.Join(call, " ")
+		if _, ok := want[joined]; ok {
+			want[joined] = true
+		}
+		if call[0] == "setfacl" && strings.Contains(joined, "g::") {
+			t.Errorf("the owning-group entry must not be widened (www-data boundaries): %s", joined)
+		}
+	}
+	for call, seen := range want {
+		if !seen {
+			t.Errorf("missing %q", call)
+		}
+	}
+}
