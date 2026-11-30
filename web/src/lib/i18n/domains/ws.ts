@@ -291,6 +291,9 @@ const en = {
 
 	// Manual (SSH)
 	'wd.manual_ssh': 'Manual (SSH)',
+	'wd.ssh.login_hint': 'Log in with a public key added under Users → SSH keys. Your panel password also works when the server allows SSH password logins (it is synced the next time you set it). Your account can read and write this website\'s files.',
+	'wd.ssh.owner_only': 'SSH uses the website owner\'s account: turn on SSH access for the owner under Users, then log in as ssh <panel username>@this server.',
+	'wd.ssh.site_user_note': 'The site account {user} runs PHP and cannot log in over SSH.',
 	'wd.open_terminal': 'Open Terminal',
 
 	// Deployment history table
@@ -856,6 +859,9 @@ const id: Record<keyof typeof en, string> = {
 
 	// Manual (SSH)
 	'wd.manual_ssh': 'Manual (SSH)',
+	'wd.ssh.login_hint': 'Login dengan public key yang ditambahkan di Users → SSH keys. Password panel juga bisa dipakai jika server mengizinkan login SSH dengan password (disinkronkan saat password diganti). Akun Anda bisa membaca dan menulis file website ini.',
+	'wd.ssh.owner_only': 'SSH memakai akun pemilik website: aktifkan akses SSH untuk pemiliknya di menu Users, lalu login dengan ssh <username panel>@server ini.',
+	'wd.ssh.site_user_note': 'Akun situs {user} hanya untuk menjalankan PHP dan tidak bisa login lewat SSH.',
 	'wd.open_terminal': 'Buka Terminal',
 
 	// Deployment history table

@@ -560,6 +560,27 @@ import { toast } from '#lib/stores/toast.js';
 		}
 	}
 
+	// ─── Manual SSH ───────────────────────────────────────────────────
+	// SSH logins use the owner's panel account (internal/sshaccount), never
+	// the nologin site account. The port comes from the server SSH settings
+	// when the viewer may read them.
+	let sshPort = $state<number | null>(null);
+	const sshLoginCommand = $derived.by(() => {
+		const me = $authUser;
+		if (!me || !me.ssh_enabled || !website || website.created_by !== me.id) return '';
+		const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+		return `ssh ${me.username}@${host}` + (sshPort && sshPort !== 22 ? ` -p ${sshPort}` : '');
+	});
+	async function loadSSHPort() {
+		if (!hasPermission($permissions, 'ssh.view')) return;
+		try {
+			const status = await api.get<{ current_port: number }>('/api/v1/ssh/port');
+			sshPort = status.current_port || null;
+		} catch {
+			sshPort = null;
+		}
+	}
+
 	// ─── Deployment ───────────────────────────────────────────────────
 
 	let gitProvider = $state<'github' | 'gitlab' | 'bitbucket' | 'custom'>('github');
@@ -1520,6 +1541,7 @@ import { toast } from '#lib/stores/toast.js';
 	$effect(() => {
 		if (activeTab === 'Deployment' && !deploymentTabInitialized && website) {
 			deploymentTabInitialized = true;
+			void loadSSHPort();
 			checkDeployKey();
 			loadDeployments();
 		}
@@ -2476,16 +2498,25 @@ import { toast } from '#lib/stores/toast.js';
 					<div class="bg-gray-800 rounded-lg border border-gray-700 p-5">
 						<h3 class="text-lg font-semibold text-white mb-4">{translate($language, 'wd.manual_ssh')}</h3>
 						<div class="space-y-3">
-							<div class="flex items-center gap-2">
-								<span class="text-sm text-gray-400">SSH:</span>
-								<code class="text-sm text-gray-200 font-mono bg-gray-900 px-2 py-1 rounded">ssh {website?.web_user}@{typeof window !== 'undefined' ? window.location.hostname : 'localhost'}</code>
-								<button
-									onclick={() => copyText(`ssh ${website?.web_user}@${window.location.hostname}`, 'ssh')}
-									class="px-2 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-xs rounded transition-colors cursor-pointer"
-								>
-									{copiedField === 'ssh' ? translate($language, 'wd.copied') : translate($language, 'wd.copy')}
-								</button>
-							</div>
+							<!-- The site account (web_...) is a nologin service user for
+							     PHP-FPM; people log in with the owner's panel SSH account,
+							     which holds ACLs on the site home. -->
+							{#if sshLoginCommand}
+								<div class="flex flex-wrap items-center gap-2">
+									<span class="text-sm text-gray-400">SSH:</span>
+									<code class="text-sm text-gray-200 font-mono bg-gray-900 px-2 py-1 rounded">{sshLoginCommand}</code>
+									<button
+										onclick={() => copyText(sshLoginCommand, 'ssh')}
+										class="px-2 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-xs rounded transition-colors cursor-pointer"
+									>
+										{copiedField === 'ssh' ? translate($language, 'wd.copied') : translate($language, 'wd.copy')}
+									</button>
+								</div>
+								<p class="text-xs text-gray-400">{translate($language, 'wd.ssh.login_hint')}</p>
+							{:else}
+								<p class="text-sm text-gray-400">{translate($language, 'wd.ssh.owner_only')}</p>
+							{/if}
+							<p class="text-xs text-gray-500">{translate($language, 'wd.ssh.site_user_note').replace('{user}', website?.web_user ?? '')}</p>
 							<div class="flex items-center gap-2">
 								<span class="text-sm text-gray-400">{translate($language, 'wd.docroot_label')}</span>
 								<code class="text-sm text-gray-200 font-mono bg-gray-900 px-2 py-1 rounded">{website.document_root}</code>
