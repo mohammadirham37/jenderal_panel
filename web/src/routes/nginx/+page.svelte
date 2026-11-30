@@ -447,6 +447,7 @@ import { language, translate } from '#lib/stores/language.js';
 								{#if field.type === 'toggle'}
 									<select id="nginx-{field.key}" value={simpleConfig[field.key]} onchange={(event) => setSimpleField(field.key, event.currentTarget.value)} class="w-full rounded border border-gray-600 bg-gray-900 px-3 py-2 text-white">
 										<option value="on">{translate($language, 'ngx.on')}</option><option value="off">{translate($language, 'ngx.off')}</option>
+										{#if field.key === 'server_tokens'}<option value="build">{translate($language, 'ngx.tokensBuild')}</option>{/if}
 									</select>
 								{:else}
 									<input id="nginx-{field.key}" type={field.type} min={field.type === 'number' ? '0' : undefined} value={simpleConfig[field.key]} onchange={(event) => setSimpleField(field.key, event.currentTarget.value)} class="w-full rounded border border-gray-600 bg-gray-900 px-3 py-2 text-white" />

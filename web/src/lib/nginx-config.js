@@ -4,7 +4,8 @@ const fieldDefinitions = {
 	worker_connections: { context: 'events', pattern: /^[1-9]\d*$/, fallback: '768' },
 	client_max_body_size: { context: 'http', pattern: /^\d+[kKmMgG]?$/, fallback: '64M' },
 	keepalive_timeout: { context: 'http', pattern: /^\d+$/, fallback: '65' },
-	server_tokens: { context: 'http', pattern: /^(on|off)$/, fallback: 'off' },
+	// build is nginx's own value (Ubuntu 26.04's nginx.conf ships it).
+	server_tokens: { context: 'http', pattern: /^(on|off|build)$/, fallback: 'off' },
 	gzip: { context: 'http', pattern: /^(on|off)$/, fallback: 'on' }
 };
 

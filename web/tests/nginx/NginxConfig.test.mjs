@@ -82,3 +82,11 @@ test('nginx page exposes simple and manual modes through the shared helper', asy
 		assert.match(source, new RegExp(field));
 	}
 });
+
+test('accepts server_tokens build from Ubuntu 26.04 nginx.conf', () => {
+	const ubuntu = config.replace('server_tokens off;', 'server_tokens build;');
+	const parsed = parseSimpleNginxConfig(ubuntu);
+	assert.deepEqual(parsed.errors, []);
+	assert.equal(parsed.values.server_tokens, 'build');
+	assert.match(updateSimpleNginxConfig(ubuntu, 'server_tokens', 'off'), /server_tokens off;/);
+});
