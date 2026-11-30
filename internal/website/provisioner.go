@@ -392,6 +392,12 @@ func (p *Provisioner) provision(ctx context.Context, websiteID string) {
 			HomeDir:    homeDir,
 			LogDir:     logDir,
 		}
+		pool, err := loadFPMPool(ctx, p.db, websiteID)
+		if err != nil {
+			p.fail(ctx, websiteID, err.Error())
+			return
+		}
+		poolData.Pool = pool
 
 		poolContent, err := RenderPool(poolData)
 		if err != nil {

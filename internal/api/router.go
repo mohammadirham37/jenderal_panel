@@ -515,6 +515,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				Get("/websites/{id}/php-settings", websiteHandler.GetPhpSettings)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/php-settings", websiteHandler.SavePhpSettings)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
+				Get("/websites/{id}/fpm-pool", websiteHandler.GetFPMPool)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Put("/websites/{id}/fpm-pool", websiteHandler.SaveFPMPool)
 
 			// Website health check (website-scoped; ownership handled by the
 			// scope middleware)

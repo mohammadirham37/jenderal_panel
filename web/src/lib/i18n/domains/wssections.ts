@@ -1,5 +1,5 @@
 // Domain dictionary: see ../index.ts for how these merge into the global lookup.
-// Owns the key prefixes: wscron., wsqueue., wsapp., wsphp., wswp.
+// Owns the key prefixes: wscron., wsqueue., wsapp., wsphp., wsfpm., wswp.
 
 const en = {
 	// WebsiteCronSection
@@ -157,6 +157,27 @@ const en = {
 	'wsphp.error.load': 'Failed to load PHP settings',
 	'wsphp.error.save': 'Failed to save PHP settings',
 	'wsphp.toast.saved': 'PHP settings saved and applied.',
+	'wsfpm.title': 'PHP-FPM process manager',
+	'wsfpm.desc': 'How many PHP processes this site may run at once. Saved per site, checked with php-fpm -t and applied with a reload. Kept when the PHP version changes.',
+	'wsfpm.pm': 'Process manager (pm)',
+	'wsfpm.pm.dynamic': 'dynamic — keeps spare workers ready',
+	'wsfpm.pm.ondemand': 'ondemand — starts workers on request (saves RAM)',
+	'wsfpm.pm.static': 'static — always runs max_children workers',
+	'wsfpm.max_children': 'pm.max_children',
+	'wsfpm.start_servers': 'pm.start_servers',
+	'wsfpm.min_spare_servers': 'pm.min_spare_servers',
+	'wsfpm.max_spare_servers': 'pm.max_spare_servers',
+	'wsfpm.max_requests': 'pm.max_requests (0 = never recycle)',
+	'wsfpm.idle_timeout': 'pm.process_idle_timeout (s)',
+	'wsfpm.estimate': 'At ~{mb} MB per worker this pool can use up to ~{total} MB.',
+	'wsfpm.estimate_ram': 'Server RAM: {ram} MB ({pct}%).',
+	'wsfpm.warn_ram': 'This pool alone could use more than 75% of server RAM. Other sites and databases share the same memory.',
+	'wsfpm.hint': 'Rule of thumb: RAM available for this site ÷ RAM per PHP process (Laravel/WordPress usually 40–80 MB). Too high can exhaust RAM (OOM).',
+	'wsfpm.reset': 'Reset to defaults',
+	'wsfpm.saved': 'PHP-FPM pool saved and reloaded.',
+	'wsfpm.error.load': 'Failed to load PHP-FPM pool settings',
+	'wsfpm.error.save': 'Failed to save PHP-FPM pool settings',
+	'wsfpm.error.spare': 'Requires min_spare ≤ start ≤ max_spare ≤ max_children.',
 
 	// WebsiteWpToolkitSection
 	'wswp.toolkitFor': 'WordPress toolkit for {domain}',
@@ -380,6 +401,27 @@ const id: Record<keyof typeof en, string> = {
 	'wsphp.error.load': 'Gagal memuat pengaturan PHP',
 	'wsphp.error.save': 'Gagal menyimpan pengaturan PHP',
 	'wsphp.toast.saved': 'Pengaturan PHP disimpan dan diterapkan.',
+	'wsfpm.title': 'Process manager PHP-FPM',
+	'wsfpm.desc': 'Berapa banyak proses PHP yang boleh dijalankan situs ini sekaligus. Disimpan per situs, dicek dengan php-fpm -t lalu diterapkan dengan reload. Tetap dipakai saat versi PHP diganti.',
+	'wsfpm.pm': 'Process manager (pm)',
+	'wsfpm.pm.dynamic': 'dynamic — menyiapkan worker cadangan',
+	'wsfpm.pm.ondemand': 'ondemand — worker dibuat saat ada request (hemat RAM)',
+	'wsfpm.pm.static': 'static — selalu menjalankan max_children worker',
+	'wsfpm.max_children': 'pm.max_children',
+	'wsfpm.start_servers': 'pm.start_servers',
+	'wsfpm.min_spare_servers': 'pm.min_spare_servers',
+	'wsfpm.max_spare_servers': 'pm.max_spare_servers',
+	'wsfpm.max_requests': 'pm.max_requests (0 = tidak pernah didaur ulang)',
+	'wsfpm.idle_timeout': 'pm.process_idle_timeout (dtk)',
+	'wsfpm.estimate': 'Dengan ~{mb} MB per worker, pool ini bisa memakai hingga ~{total} MB.',
+	'wsfpm.estimate_ram': 'RAM server: {ram} MB ({pct}%).',
+	'wsfpm.warn_ram': 'Pool ini saja bisa memakai lebih dari 75% RAM server. Situs lain dan database memakai memori yang sama.',
+	'wsfpm.hint': 'Patokan: RAM yang tersedia untuk situs ini ÷ RAM per proses PHP (Laravel/WordPress biasanya 40–80 MB). Terlalu besar bisa menghabiskan RAM (OOM).',
+	'wsfpm.reset': 'Kembalikan ke bawaan',
+	'wsfpm.saved': 'Pool PHP-FPM disimpan dan di-reload.',
+	'wsfpm.error.load': 'Gagal memuat pengaturan pool PHP-FPM',
+	'wsfpm.error.save': 'Gagal menyimpan pengaturan pool PHP-FPM',
+	'wsfpm.error.spare': 'Harus min_spare ≤ start ≤ max_spare ≤ max_children.',
 
 	// WebsiteWpToolkitSection
 	'wswp.toolkitFor': 'Toolkit WordPress untuk {domain}',

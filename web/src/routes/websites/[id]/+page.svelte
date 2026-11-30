@@ -11,6 +11,7 @@
 	import WebsiteCronSection from '#lib/components/WebsiteCronSection.svelte';
 	import WebsiteWpToolkitSection from '#lib/components/WebsiteWpToolkitSection.svelte';
 	import WebsitePhpSettingsSection from '#lib/components/WebsitePhpSettingsSection.svelte';
+	import WebsiteFpmPoolSection from '#lib/components/WebsiteFpmPoolSection.svelte';
 	import WebsiteAppSection from '#lib/components/WebsiteAppSection.svelte';
 	import WebsiteGoBuildSection from '#lib/components/WebsiteGoBuildSection.svelte';
 	import WebsiteDiagnosticsSection from '#lib/components/WebsiteDiagnosticsSection.svelte';
@@ -2885,7 +2886,12 @@ ab -n 2000 -c 50 https://{website?.domain ?? 'domain-anda.com'}/</pre>
 				<WebsiteCronSection websiteID={website.id} domain={website.domain} />
 
 			{:else if activeTab === 'PHP Settings'}
-				<WebsitePhpSettingsSection websiteID={website.id} appType={website.app_type} />
+				<div class="space-y-6">
+					<WebsitePhpSettingsSection websiteID={website.id} appType={website.app_type} />
+					{#if website.app_type !== 'static' && website.php_version}
+						<WebsiteFpmPoolSection websiteID={website.id} />
+					{/if}
+				</div>
 
 			{:else if activeTab === 'App'}
 				<WebsiteAppSection websiteID={website.id} domain={website.domain} nodeVersion={website.node_version} runtime={website.app_type} />

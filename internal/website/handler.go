@@ -197,6 +197,33 @@ func (h *Handler) SavePhpSettings(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// GetFPMPool handles GET /api/websites/{id}/fpm-pool.
+func (h *Handler) GetFPMPool(w http.ResponseWriter, r *http.Request) {
+	view, err := h.svc.GetFPMPool(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, view)
+}
+
+// SaveFPMPool handles PUT /api/websites/{id}/fpm-pool.
+func (h *Handler) SaveFPMPool(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req FPMPoolSettings
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	saved, err := h.svc.SaveFPMPool(r.Context(), id, req)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.logAction(r, "update_fpm_pool", id, fmt.Sprintf("pm=%s max_children=%d", saved.PM, saved.MaxChildren))
+	httputil.JSON(w, http.StatusOK, saved)
+}
+
 // GetHealthCheck handles GET /api/websites/{id}/health.
 func (h *Handler) GetHealthCheck(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

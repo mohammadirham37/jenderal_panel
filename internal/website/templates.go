@@ -70,6 +70,9 @@ type PoolData struct {
 	PHPVersion string
 	HomeDir    string
 	LogDir     string
+	// Pool holds the process manager settings; the zero value renders
+	// the built-in defaults.
+	Pool FPMPoolSettings
 }
 
 const vhostPHPTemplate = `{{ if .ApplicationDomains }}server {
@@ -485,11 +488,19 @@ listen.owner = {{ .WebUser }}
 listen.group = www-data
 listen.mode = 0660
 
-pm = dynamic
-pm.max_children = 5
-pm.start_servers = 2
-pm.min_spare_servers = 1
-pm.max_spare_servers = 3
+pm = {{ .Pool.PM }}
+pm.max_children = {{ .Pool.MaxChildren }}
+{{- if eq .Pool.PM "dynamic" }}
+pm.start_servers = {{ .Pool.StartServers }}
+pm.min_spare_servers = {{ .Pool.MinSpareServers }}
+pm.max_spare_servers = {{ .Pool.MaxSpareServers }}
+{{- end }}
+{{- if eq .Pool.PM "ondemand" }}
+pm.process_idle_timeout = {{ .Pool.ProcessIdleTimeout }}s
+{{- end }}
+{{- if gt .Pool.MaxRequests 0 }}
+pm.max_requests = {{ .Pool.MaxRequests }}
+{{- end }}
 
 php_admin_value[open_basedir] = {{ .HomeDir }}:/tmp:/usr/share/php
 php_admin_value[session.save_path] = {{ .HomeDir }}/tmp
@@ -607,6 +618,9 @@ func RenderPool(data PoolData) (string, error) {
 		return "", err
 	}
 
+	if data.Pool.PM == "" {
+		data.Pool = DefaultFPMPoolSettings()
+	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", err

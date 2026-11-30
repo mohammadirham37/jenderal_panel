@@ -1654,41 +1654,11 @@ func (s *Service) regenerateConfig(ctx context.Context, w model.Website, _ strin
 // PHP version, mirroring what provisioning writes. Callers restart the
 // matching php-fpm service afterwards so the pool's socket appears.
 func (s *Service) writeFPMPool(ctx context.Context, w model.Website) error {
-	homeDir := "/home/" + w.WebUser
-	poolContent, err := RenderPool(PoolData{
-		Domain:     w.Domain,
-		WebUser:    w.WebUser,
-		PHPVersion: w.PHPVersion,
-		HomeDir:    homeDir,
-		LogDir:     homeDir + "/logs",
-	})
+	pool, err := loadFPMPool(ctx, s.db, w.ID)
 	if err != nil {
-		return fmt.Errorf("render pool: %w", err)
+		return err
 	}
-
-	tmpFile, err := os.CreateTemp("", "jenderal_pool_*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp pool config: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-	if _, err := tmpFile.WriteString(poolContent); err != nil {
-		tmpFile.Close()
-		return fmt.Errorf("write temp pool config: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temp pool config: %w", err)
-	}
-
-	poolPath := filepath.Join("/etc/php", w.PHPVersion, "fpm/pool.d", w.Domain+".conf")
-	result, err := s.exec.RunSudo(ctx, "cp", tmpPath, poolPath)
-	if err != nil {
-		return fmt.Errorf("write pool config: %w", err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("write pool config: %s", strings.TrimSpace(result.Stderr))
-	}
-	return nil
+	return s.installFPMPool(ctx, w, pool)
 }
 
 // tlsVhostRegenerator is the ssl capability the website service needs when

@@ -96,8 +96,9 @@ func (s *Service) SavePhpSettings(ctx context.Context, websiteID string, setting
 		return err
 	}
 
-	if _, err := s.exec.RunSudo(ctx, "systemctl", "reload",
-		"php"+w.PHPVersion+"-fpm-"+w.Domain); err != nil {
+	// The site pool lives in the shared php<version>-fpm service; there
+	// is no per-site unit.
+	if err := s.runSudoOK(ctx, "systemctl", "reload", "php"+w.PHPVersion+"-fpm"); err != nil {
 		return fmt.Errorf("reload php-fpm: %w", err)
 	}
 	return nil
