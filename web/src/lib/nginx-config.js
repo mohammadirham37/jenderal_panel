@@ -1,12 +1,14 @@
+// fallback is the value nginx itself uses when the directive is absent, so
+// the form never shows a limit that is not in effect.
 /** @type {Record<string, {context: 'main'|'events'|'http', pattern: RegExp, fallback: string}>} */
 const fieldDefinitions = {
-	worker_processes: { context: 'main', pattern: /^(auto|[1-9]\d*)$/, fallback: 'auto' },
-	worker_connections: { context: 'events', pattern: /^[1-9]\d*$/, fallback: '768' },
-	client_max_body_size: { context: 'http', pattern: /^\d+[kKmMgG]?$/, fallback: '64M' },
-	keepalive_timeout: { context: 'http', pattern: /^\d+$/, fallback: '65' },
+	worker_processes: { context: 'main', pattern: /^(auto|[1-9]\d*)$/, fallback: '1' },
+	worker_connections: { context: 'events', pattern: /^[1-9]\d*$/, fallback: '512' },
+	client_max_body_size: { context: 'http', pattern: /^\d+[kKmMgG]?$/, fallback: '1M' },
+	keepalive_timeout: { context: 'http', pattern: /^\d+$/, fallback: '75' },
 	// build is nginx's own value (Ubuntu 26.04's nginx.conf ships it).
-	server_tokens: { context: 'http', pattern: /^(on|off|build)$/, fallback: 'off' },
-	gzip: { context: 'http', pattern: /^(on|off)$/, fallback: 'on' }
+	server_tokens: { context: 'http', pattern: /^(on|off|build)$/, fallback: 'on' },
+	gzip: { context: 'http', pattern: /^(on|off)$/, fallback: 'off' }
 };
 
 /** @param {string} content */
@@ -98,13 +100,18 @@ function locateDirective(content, key, context, parsed) {
 	return null;
 }
 
-/** @param {string} content @returns {{values: Record<string,string>, errors: string[]}} */
+/**
+ * unset lists the directives absent from the file (their value is nginx's default).
+ * @param {string} content @returns {{values: Record<string,string>, unset: string[], errors: string[]}}
+ */
 export function parseSimpleNginxConfig(content) {
 	const parsed = structure(content);
 	/** @type {Record<string,string>} */
 	const values = {};
 	/** @type {string[]} */
 	const errors = [];
+	/** @type {string[]} */
+	const unset = [];
 	for (const [key, definition] of Object.entries(fieldDefinitions)) {
 		if (definition.context !== 'main' && !parsed.blocks[definition.context]) {
 			if (!errors.includes(`Missing ${definition.context} block.`)) errors.push(`Missing ${definition.context} block.`);
@@ -113,9 +120,10 @@ export function parseSimpleNginxConfig(content) {
 		}
 		const located = locateDirective(content, key, definition.context, parsed);
 		values[key] = located?.value || definition.fallback;
+		if (!located) unset.push(key);
 		if (located && !definition.pattern.test(located.value)) errors.push(`Invalid ${key} value.`);
 	}
-	return { values, errors };
+	return { values, unset, errors };
 }
 
 /** @param {string} content @param {string} key @param {string} value */

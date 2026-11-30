@@ -36,8 +36,17 @@ test('reads managed directives only from their nginx contexts', () => {
 			server_tokens: 'off',
 			gzip: 'on'
 		},
+		unset: [],
 		errors: []
 	});
+});
+
+test('absent directives show the limit nginx actually applies', () => {
+	const ubuntu = config.replace('    client_max_body_size 64M;\n', '');
+	const parsed = parseSimpleNginxConfig(ubuntu);
+	assert.equal(parsed.values.client_max_body_size, '1M');
+	assert.deepEqual(parsed.unset, ['client_max_body_size']);
+	assert.match(updateSimpleNginxConfig(ubuntu, 'client_max_body_size', '64M'), /http \{\n    client_max_body_size 64M;/);
 });
 
 test('updates and inserts directives without changing unrelated content', () => {

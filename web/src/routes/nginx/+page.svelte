@@ -32,6 +32,7 @@ import { language, translate } from '#lib/stores/language.js';
 	let configMode = $state<'simple' | 'manual'>('simple');
 	let simpleConfig = $state<Record<string, string>>({});
 	let simpleConfigErrors = $state<string[]>([]);
+	let simpleConfigUnset = $state<string[]>([]);
 	// label/help hold i18n keys, translated at render time
 	const simpleFields = [
 		{ key: 'worker_processes', label: 'ngx.fWorkerProcesses', help: 'ngx.hWorkerProcesses', type: 'text' },
@@ -45,6 +46,7 @@ import { language, translate } from '#lib/stores/language.js';
 	function refreshSimpleConfig() {
 		const parsed = parseSimpleNginxConfig(configContent);
 		simpleConfig = parsed.values;
+		simpleConfigUnset = parsed.unset;
 		simpleConfigErrors = parsed.errors;
 	}
 
@@ -453,6 +455,9 @@ import { language, translate } from '#lib/stores/language.js';
 									<input id="nginx-{field.key}" type={field.type} min={field.type === 'number' ? '0' : undefined} value={simpleConfig[field.key]} onchange={(event) => setSimpleField(field.key, event.currentTarget.value)} class="w-full rounded border border-gray-600 bg-gray-900 px-3 py-2 text-white" />
 								{/if}
 								<p class="mt-1 text-xs text-gray-400">{translate($language, field.help)}</p>
+								{#if simpleConfigUnset.includes(field.key)}
+									<p class="mt-0.5 text-xs text-yellow-300/80">{translate($language, 'ngx.unsetDefault').replace('{key}', field.key)}</p>
+								{/if}
 							</div>
 						{/each}
 					</div>
