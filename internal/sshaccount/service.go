@@ -508,6 +508,7 @@ func (s *Service) GrantWebsite(ctx context.Context, username, webUser string) er
 			return fmt.Errorf("enforce .ssh file modes: %w", err)
 		}
 	}
+	s.syncDeployKey(ctx, username, webUser)
 	return s.ensureUmaskProfile(ctx, username)
 }
 
@@ -559,6 +560,7 @@ func (s *Service) RevokeWebsite(ctx context.Context, username, webUser string) e
 		_, _ = s.exec.RunSudo(ctx, "setfacl", "-R", "-d", "-x", "u:"+username, siteHome)
 	}
 	_, _ = s.exec.RunSudo(ctx, "gpasswd", "-d", username, webUser)
+	s.removeDeployKey(ctx, username, webUser)
 	return nil
 }
 

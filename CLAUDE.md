@@ -54,7 +54,7 @@ internal/{domain}/service_test.go  # Tests with MockExecutor and in-memory SQLit
 
 **dbdump** (`internal/dbdump`): shared MySQL/PostgreSQL dump and restore command builders. Commands are direct argv; user values travel as positional shell parameters (`sh -c ... "$1" "$2"`), never interpolated into the command string.
 
-**sshaccount / sshserver** (`internal/sshaccount`, `internal/sshserver`): panel-user SSH accounts (useradd + authorized_keys from the DB + ACL grants on owned sites) and two-phase SSH port changes (drop-in + `sshd -t` + ufw allow + restart + finalize).
+**sshaccount / sshserver** (`internal/sshaccount`, `internal/sshserver`): panel-user SSH accounts (useradd + authorized_keys from the DB + ACL grants on owned sites + a copy of each site's deploy key wired in via a gitdir-scoped git include, so `git pull` over SSH works) and two-phase SSH port changes (drop-in + `sshd -t` + ufw allow + restart + finalize).
 
 **frankenphp** (`internal/frankenphp`): installs the sha256-verified pinned FrankenPHP static binary for Laravel Octane sites; `website.Octane*` methods manage per-site units (`jenderal-octane-*`), Caddyfiles, and ports 8100–8199.
 
