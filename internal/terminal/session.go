@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"strconv"
 	"strings"
+
+	"github.com/mohammadirham37/jenderal_panel/internal/phpcli"
 )
 
 // The persistent shell executes every command wrapped in a single stdin line
@@ -43,6 +45,19 @@ func trapLine() string {
 // starts. dir must be single-quote-escaped by quoteShellArg.
 func cdLine(dir string) string {
 	return "cd -- " + quoteShellArg(dir) + " 2>/dev/null || cd --\n"
+}
+
+// siteEnvLine prepares a website shell like a login shell would: the
+// session is a non-login "bash --norc" as the site account, so the site's
+// PHP shim and its NVM runtime (~/.nvm, where the panel installs Node.js
+// per website) were never on PATH and "npm install" answered
+// "command not found". Node comes from the site's default alias; a
+// project's .nvmrc can be selected with "nvm use".
+func siteEnvLine(webUser string) string {
+	home := "/home/" + webUser
+	return "export HOME=" + quoteShellArg(home) + " NVM_DIR=" + quoteShellArg(home+"/.nvm") +
+		"; export PATH=" + quoteShellArg(phpcli.PathPrefix(webUser)) + "\"$PATH\"" +
+		"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\" --no-use >/dev/null 2>&1; nvm use --silent default >/dev/null 2>&1 || true; fi\n"
 }
 
 // quoteShellArg single-quote-escapes a value for safe use in a shell line.

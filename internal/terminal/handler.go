@@ -217,6 +217,9 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	// process-group interrupts, then probe once so the client learns the
 	// initial working directory.
 	initScript := trapLine()
+	if webUser != "" {
+		initScript += siteEnvLine(webUser)
+	}
 	if webUser != "" && workdir != "" {
 		initScript += cdLine(workdir)
 	}
