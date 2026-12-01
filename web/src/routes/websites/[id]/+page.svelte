@@ -12,6 +12,7 @@
 	import WebsiteWpToolkitSection from '#lib/components/WebsiteWpToolkitSection.svelte';
 	import WebsitePhpSettingsSection from '#lib/components/WebsitePhpSettingsSection.svelte';
 	import WebsiteFpmPoolSection from '#lib/components/WebsiteFpmPoolSection.svelte';
+	import DependencyAuditPanel from '#lib/components/DependencyAuditPanel.svelte';
 	import WebsiteAppSection from '#lib/components/WebsiteAppSection.svelte';
 	import WebsiteGoBuildSection from '#lib/components/WebsiteGoBuildSection.svelte';
 	import WebsiteDiagnosticsSection from '#lib/components/WebsiteDiagnosticsSection.svelte';
@@ -94,7 +95,7 @@ import { toast } from '#lib/stores/toast.js';
 
 	// ─── Tabs ─────────────────────────────────────────────────────────
 
-	const allTabs = ['Overview', 'Deployment', 'SSL', 'Commands', 'PHP Settings', 'App', 'Benchmark', 'Bandwidth', 'WP Toolkit', 'Cron Jobs', 'Files', 'Terminal', 'Logs', 'Config', 'Domains', 'Queue'] as const;
+	const allTabs = ['Overview', 'Deployment', 'SSL', 'Commands', 'PHP Settings', 'App', 'Benchmark', 'Bandwidth', 'WP Toolkit', 'Cron Jobs', 'Files', 'Terminal', 'Logs', 'Dependencies', 'Config', 'Domains', 'Queue'] as const;
 	type Tab = typeof allTabs[number];
 	// Display labels are translated; the values in `allTabs` stay English (used in URLs and logic).
 	const tabKeys: Record<Tab, string> = {
@@ -111,6 +112,7 @@ import { toast } from '#lib/stores/toast.js';
 		Files: 'wd.tab.files',
 		Terminal: 'wd.tab.terminal',
 		Logs: 'wd.tab.logs',
+		Dependencies: 'wd.tab.dependencies',
 		Config: 'wd.tab.config',
 		Domains: 'wd.tab.domains',
 		Queue: 'wd.tab.queue'
@@ -2884,6 +2886,9 @@ ab -n 2000 -c 50 https://{website?.domain ?? 'domain-anda.com'}/</pre>
 
 			{:else if activeTab === 'Cron Jobs'}
 				<WebsiteCronSection websiteID={website.id} domain={website.domain} />
+
+			{:else if activeTab === 'Dependencies'}
+				<DependencyAuditPanel websiteID={website.id} />
 
 			{:else if activeTab === 'PHP Settings'}
 				<div class="space-y-6">

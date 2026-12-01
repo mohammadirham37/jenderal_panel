@@ -517,6 +517,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				Put("/websites/{id}/php-settings", websiteHandler.SavePhpSettings)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
 				Get("/websites/{id}/fpm-pool", websiteHandler.GetFPMPool)
+			// Dependency CVE report of one website (scope middleware
+			// limits it to the site's owner).
+			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
+				Get("/websites/{id}/dependencies", depAuditHandler.WebsiteReport)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/fpm-pool", websiteHandler.SaveFPMPool)
 

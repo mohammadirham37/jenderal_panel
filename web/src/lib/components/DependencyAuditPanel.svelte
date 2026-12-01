@@ -6,7 +6,15 @@
 	import { language, translate } from '#lib/stores/language.js';
 
 	// Composer/npm dependencies of every website checked against OSV.dev
-	// (internal/depaudit). Shown in the Security Center, grouped per website.
+	// (internal/depaudit). Shown in the Security Center, grouped per website,
+	// and on a website's Dependencies tab (websiteID set) for that site only.
+
+	interface Props {
+		websiteID?: string;
+	}
+
+	let { websiteID = '' }: Props = $props();
+	const siteMode = $derived(websiteID !== '');
 
 	type Scan = {
 		id: string;
@@ -70,7 +78,7 @@
 	let initialized = false;
 
 	const t = (key: string) => translate($language, key);
-	const canScan = $derived(hasPermission($permissions, 'security.manage'));
+	const canScan = $derived(!siteMode && hasPermission($permissions, 'security.manage'));
 	const running = $derived(report?.scan?.status === 'running');
 	const severities = ['critical', 'high', 'medium', 'low', 'unknown'];
 	const rank = (s: string) => {
@@ -225,6 +233,10 @@
 		return 0;
 	}
 
+	function isOpen(id: string) {
+		return siteMode || !!expanded[id];
+	}
+
 	function toggle(id: string) {
 		expanded = { ...expanded, [id]: !expanded[id] };
 	}
@@ -242,7 +254,11 @@
 
 	async function load() {
 		try {
-			report = await api.get<Report>('/api/v1/security/dependencies');
+			report = await api.get<Report>(
+				siteMode
+					? `/api/v1/websites/${encodeURIComponent(websiteID)}/dependencies`
+					: '/api/v1/security/dependencies'
+			);
 			error = '';
 		} catch (err) {
 			error = err instanceof Error ? err.message : t('sec.deps.loadFailed');
@@ -303,7 +319,7 @@
 	<div class="flex flex-wrap items-start justify-between gap-3">
 		<div class="min-w-0">
 			<h3 class="font-semibold text-white">{t('sec.deps.title')}</h3>
-			<p class="mt-1 text-sm text-gray-400">{t('sec.deps.desc')}</p>
+			<p class="mt-1 text-sm text-gray-400">{siteMode ? t('sec.deps.siteDesc') : t('sec.deps.desc')}</p>
 			<p class="mt-1 text-xs text-gray-500">{t('sec.deps.privacy')}</p>
 		</div>
 		{#if canScan}
@@ -333,7 +349,7 @@
 			{/if}
 			{#if report.completed}
 				<span>{t('sec.deps.lastScan').replace('{time}', when(report.completed.finished_at))}</span>
-				<span>
+				<span class:hidden={siteMode}>
 					{t('sec.deps.scope')
 						.replace('{sites}', String(report.completed.sites))
 						.replace('{packages}', String(report.completed.packages))}
@@ -342,7 +358,9 @@
 		</div>
 
 		{#if !report.completed}
-			<p class="mt-4 text-sm text-gray-400">{running ? t('sec.deps.firstScan') : t('sec.deps.never')}</p>
+			<p class="mt-4 text-sm text-gray-400">
+				{running ? t('sec.deps.firstScan') : siteMode ? t('sec.deps.siteNever') : t('sec.deps.never')}
+			</p>
 		{:else if base.length === 0}
 			<div class="mt-4 rounded-lg border border-green-800 bg-green-900/20 p-4 text-sm text-green-300">
 				{t('sec.deps.none')}
@@ -354,7 +372,7 @@
 		{:else}
 			<!-- Summary tiles: click a severity to filter by it. -->
 			<div class="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-				<div class="rounded-lg border border-gray-700 bg-gray-900/60 p-3">
+				<div class="rounded-lg border border-gray-700 bg-gray-900/60 p-3" class:hidden={siteMode}>
 					<div class="text-[11px] uppercase tracking-wider text-gray-400">{t('sec.deps.affectedSites')}</div>
 					<div class="mt-1 text-2xl font-semibold text-white">{affectedSites}</div>
 				</div>
@@ -382,7 +400,7 @@
 					aria-label={t('sec.deps.search')}
 					class="min-w-48 flex-1 rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-xs text-gray-200 placeholder:text-gray-500 focus:border-blue-500 focus:outline-none"
 				/>
-				<select bind:value={siteFilter} aria-label={t('sec.deps.filterSite')} class={selectClass}>
+				<select bind:value={siteFilter} aria-label={t('sec.deps.filterSite')} class="{selectClass}" class:hidden={siteMode}>
 					<option value="all">{t('sec.deps.allSites')} ({siteOptions.length})</option>
 					{#each siteOptions as o (o.id)}
 						<option value={o.id}>{o.domain} ({o.count})</option>
@@ -416,7 +434,7 @@
 						</button>
 					{/if}
 				</span>
-				{#if groups.length > 1}
+				{#if groups.length > 1 && !siteMode}
 					<span class="flex gap-3">
 						<button type="button" onclick={() => setAll(true)} class="cursor-pointer hover:text-gray-200">{t('sec.deps.expandAll')}</button>
 						<button type="button" onclick={() => setAll(false)} class="cursor-pointer hover:text-gray-200">{t('sec.deps.collapseAll')}</button>
@@ -433,11 +451,11 @@
 							<button
 								type="button"
 								onclick={() => toggle(g.websiteID)}
-								aria-expanded={!!expanded[g.websiteID]}
+								aria-expanded={isOpen(g.websiteID)}
 								class="flex w-full cursor-pointer flex-wrap items-center gap-3 px-4 py-3 text-left hover:bg-gray-900/60"
 							>
 								<svg
-									class="h-4 w-4 shrink-0 text-gray-400 transition-transform {expanded[g.websiteID] ? 'rotate-90' : ''}"
+									class="h-4 w-4 shrink-0 text-gray-400 transition-transform {isOpen(g.websiteID) ? 'rotate-90' : ''}"
 									viewBox="0 0 20 20"
 									fill="currentColor"
 									aria-hidden="true"
@@ -459,7 +477,7 @@
 								</span>
 							</button>
 
-							{#if expanded[g.websiteID]}
+							{#if isOpen(g.websiteID)}
 								<ul class="divide-y divide-gray-700/70 border-t border-gray-700">
 									{#each g.packages as p (p.key)}
 										<li class="px-4 py-3">

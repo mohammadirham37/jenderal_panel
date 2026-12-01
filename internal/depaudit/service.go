@@ -116,6 +116,30 @@ func (s *Service) Latest(ctx context.Context) (*Report, error) {
 	return r, err
 }
 
+// ForWebsite is Latest limited to one website's findings, for the website
+// detail page: site owners see their own CVE report without the
+// server-wide Security Center.
+func (s *Service) ForWebsite(ctx context.Context, websiteID string) (*Report, error) {
+	r, err := s.Latest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	own := []Finding{}
+	for _, f := range r.Findings {
+		if f.WebsiteID == websiteID {
+			own = append(own, f)
+		}
+	}
+	r.Findings = own
+	// The scan failure text can name other sites' lockfiles.
+	if r.Scan != nil && r.Scan.Error != "" {
+		scan := *r.Scan
+		scan.Error = "the latest scan failed"
+		r.Scan = &scan
+	}
+	return r, nil
+}
+
 func (s *Service) scanWhere(ctx context.Context, where string) (*Scan, error) {
 	var sc Scan
 	err := s.db.QueryRowContext(ctx, `SELECT id, trigger, status, error, sites, packages, findings, started_at, finished_at

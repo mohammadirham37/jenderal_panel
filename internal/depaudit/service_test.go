@@ -192,3 +192,22 @@ func TestStaleRunningScanIsMarkedFailed(t *testing.T) {
 		t.Errorf("stale scan = %+v", r.Scan)
 	}
 }
+
+func TestForWebsiteOnlyReturnsThatSitesFindings(t *testing.T) {
+	s, _, _ := newTestService(t)
+	if _, err := s.StartScan(TriggerManual); err != nil {
+		t.Fatal(err)
+	}
+	s.wait()
+	r, err := s.ForWebsite(context.Background(), "site-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Completed == nil || len(r.Findings) != 1 || r.Findings[0].Domain != "blog.example.com" {
+		t.Fatalf("findings = %+v", r.Findings)
+	}
+	none, err := s.ForWebsite(context.Background(), "unknown")
+	if err != nil || none.Findings == nil || len(none.Findings) != 0 {
+		t.Fatalf("unknown site = %+v, %v", none, err)
+	}
+}

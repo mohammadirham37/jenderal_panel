@@ -3,6 +3,8 @@ package depaudit
 import (
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/mohammadirham37/jenderal_panel/internal/audit"
 	"github.com/mohammadirham37/jenderal_panel/internal/auth"
 	"github.com/mohammadirham37/jenderal_panel/internal/httputil"
@@ -23,6 +25,18 @@ func NewHandler(svc *Service, auditSvc *audit.Service) *Handler {
 func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	report, err := h.svc.Latest(r.Context())
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, report)
+}
+
+// WebsiteReport handles GET /api/v1/websites/{id}/dependencies. Ownership
+// is enforced by the website scope middleware.
+func (h *Handler) WebsiteReport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	report, err := h.svc.ForWebsite(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		httputil.HandleError(w, err)
 		return
