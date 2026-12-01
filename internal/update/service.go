@@ -316,15 +316,83 @@ func (s *Service) runApt(ctx context.Context, log func(string), action string) e
 			"-o", "Dpkg::Options::=--force-confold",
 		)
 	}
-	exit, err := s.runSudoStream(ctx, output, args[0], args[1:]...)
+	exit, err := s.runSudoStream(ctx, output, "bash", "-c", aptUnitScript(args))
 	if err != nil {
 		return fmt.Errorf("apt-get %s: %w", action, err)
+	}
+	if exit == aptBusyExit {
+		return model.NewValidationError("a package operation started earlier (before a panel restart) is still running; wait for it to finish")
 	}
 	if exit != 0 {
 		return fmt.Errorf("apt-get %s exited with code %d", action, exit)
 	}
 	log("apt-get " + action + " finished.")
 	return nil
+}
+
+// AptUnit is the transient systemd unit apt runs in. Outside the panel's
+// own cgroup, a panel restart (self-update, needrestart after a library
+// upgrade, a crash) no longer kills apt or leaves dpkg half-configured.
+const (
+	AptUnit    = "jenderal-apt"
+	aptLogPath = "/var/log/jenderal-apt.log"
+	// aptBusyExit is returned when the unit from an earlier run is still
+	// active.
+	aptBusyExit = 75
+)
+
+// aptUnitScript starts apt in AptUnit and follows its log until it ends,
+// exiting with apt's status. The arguments are fixed by the panel; they are
+// shell-quoted anyway.
+func aptUnitScript(args []string) string {
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return `set -u
+unit=` + AptUnit + `
+log=` + aptLogPath + `
+if systemctl is-active --quiet "$unit"; then
+    echo "A package operation started before a panel restart is still running ($unit); its log: $log" >&2
+    exit ` + fmt.Sprint(aptBusyExit) + `
+fi
+systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+install -m 0640 /dev/null "$log"
+systemd-run --unit="$unit" --collect --quiet --wait \
+    --property=StandardOutput=append:"$log" --property=StandardError=append:"$log" \
+    -- ` + strings.Join(quoted, " ") + ` &
+run=$!
+tail -n +1 -F --pid="$run" "$log" 2>/dev/null
+wait "$run"
+`
+}
+
+// needrestartConfPath excludes the panel from needrestart. Ubuntu's
+// unattended upgrades restart services linked against an upgraded library
+// (the panel links libc); a restart in the middle of a panel task fails it.
+const needrestartConfPath = "/etc/needrestart/conf.d/jenderal-panel.conf"
+
+const needrestartConf = "# Managed by Jenderal Panel: never restart the panel automatically after\n" +
+	"# a library upgrade; it would cut off running panel tasks.\n" +
+	"$nrconf{override_rc}{qr(^jenderal\\.service$)} = 0;\n"
+
+// EnsureNeedrestartExclusion installs needrestartConfPath when needrestart
+// is present. It reports whether the file was written.
+func EnsureNeedrestartExclusion(ctx context.Context, exec executor.CommandExecutor) (bool, error) {
+	if res, err := exec.RunSudo(ctx, "test", "-d", "/etc/needrestart/conf.d"); err != nil || res == nil || res.ExitCode != 0 {
+		return false, nil
+	}
+	if res, err := exec.RunSudo(ctx, "cat", needrestartConfPath); err == nil && res != nil && res.ExitCode == 0 && res.Stdout == needrestartConf {
+		return false, nil
+	}
+	res, err := exec.RunSudoWithInput(ctx, needrestartConf, "tee", needrestartConfPath)
+	if err != nil {
+		return false, err
+	}
+	if res == nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("write %s failed", needrestartConfPath)
+	}
+	return true, nil
 }
 
 // taskLogWriter forwards command output to the task log line by line so the

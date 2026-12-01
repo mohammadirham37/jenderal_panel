@@ -516,6 +516,16 @@ func cmdServe() {
 	// their SSH and terminal sessions use the site's PHP version too.
 	go websiteSvc.EnsureAllSitePHPCLI(bgCtx)
 
+	// Keep needrestart (unattended upgrades) from restarting the panel in
+	// the middle of its tasks.
+	go func() {
+		if changed, err := update.EnsureNeedrestartExclusion(bgCtx, exec); err != nil {
+			logger.Warn("could not exclude the panel from needrestart", "error", err)
+		} else if changed {
+			logger.Info("excluded the panel from needrestart")
+		}
+	}()
+
 	// Hide the nginx version from the Server header and error pages.
 	go func() {
 		if changed, err := hardening.EnsureNginxServerTokensOff(bgCtx, exec); err != nil {
