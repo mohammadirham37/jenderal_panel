@@ -145,7 +145,8 @@ func (s *Service) List(ctx context.Context) ([]model.SupervisorProcess, error) {
 	}
 	defer rows.Close()
 
-	var processes []model.SupervisorProcess
+	// Never nil: an empty list must encode as [] — the page reads .length.
+	processes := []model.SupervisorProcess{}
 	for rows.Next() {
 		p, err := scanProcess(rows)
 		if err != nil {

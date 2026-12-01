@@ -47,7 +47,7 @@
 	async function load() {
 		error = '';
 		try {
-			processes = await api.get<Process[]>('/api/v1/supervisor');
+			processes = (await api.get<Process[] | null>('/api/v1/supervisor')) ?? [];
 		} catch (e) {
 			error = e instanceof Error ? e.message : t('supp.loadFailed');
 		} finally {

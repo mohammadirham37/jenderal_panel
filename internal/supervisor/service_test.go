@@ -3,8 +3,11 @@ package supervisor
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	_ "github.com/mattn/go-sqlite3"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/executor"
 	"github.com/mohammadirham37/jenderal_panel/internal/model"
@@ -102,7 +105,7 @@ func newMock() *executor.MockExecutor {
 
 func newDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Skipf("sqlite driver unavailable: %v", err)
 	}
@@ -176,5 +179,20 @@ func TestActionValidates(t *testing.T) {
 	s := NewService(db, newMock(), nil)
 	if err := s.Action(context.Background(), "x", "dance"); err == nil {
 		t.Fatal("expected invalid action error")
+	}
+}
+
+// The page reads .length on the list; an empty table must encode as [], not
+// null (null crashed the Supervisor page with a 500).
+func TestListEmptyEncodesAsArray(t *testing.T) {
+	db := newDB(t)
+	s := NewService(db, newMock(), nil)
+	list, err := s.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(list)
+	if string(out) != "[]" {
+		t.Fatalf("empty list encodes as %s", out)
 	}
 }
