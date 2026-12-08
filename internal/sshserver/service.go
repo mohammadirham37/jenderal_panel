@@ -26,6 +26,11 @@ const (
 	settingOldPort = "ssh.port_change.old"
 	settingNewPort = "ssh.port_change.new"
 	sshUnit        = "ssh.service"
+	// sshSocketUnit is Ubuntu's socket activation (default since 22.10):
+	// systemd, not sshd, binds the port, so sshd_config's Port only takes
+	// effect after a daemon-reload (its generator rewrites ListenStream)
+	// and a restart of the socket.
+	sshSocketUnit = "ssh.socket"
 )
 
 var portLineRegex = regexp.MustCompile(`(?m)^port\s+(\d+)\s*$`)
@@ -36,12 +41,14 @@ type Service struct {
 	exec      executor.CommandExecutor
 	audit     *audit.Service
 	panelPort int
+	// listenWait is the pause between listening checks (shortened in tests).
+	listenWait time.Duration
 }
 
 // NewService creates a new sshserver Service. panelPort is the port the panel
 // itself listens on; changing SSH to it would lock operators out of the panel.
 func NewService(db *sql.DB, exec executor.CommandExecutor, auditSvc *audit.Service, panelPort int) *Service {
-	return &Service{db: db, exec: exec, audit: auditSvc, panelPort: panelPort}
+	return &Service{db: db, exec: exec, audit: auditSvc, panelPort: panelPort, listenWait: 500 * time.Millisecond}
 }
 
 // Status is the API view of the SSH port state.
@@ -49,6 +56,12 @@ type Status struct {
 	CurrentPort int        `json:"current_port"`
 	PanelPort   int        `json:"panel_port"`
 	Pending     *PortShift `json:"pending_change"`
+	// ListeningPorts are the TCP ports actually bound for SSH-relevant
+	// checks; NotListening is set when the configured port is not among
+	// them (e.g. ssh.socket still on the old port).
+	ListeningPorts  []int `json:"listening_ports"`
+	SocketActivated bool  `json:"socket_activated"`
+	NotListening    bool  `json:"not_listening"`
 }
 
 // PortShift describes an in-flight two-phase port change.
@@ -93,7 +106,35 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	} else if ok {
 		status.Pending = &PortShift{OldPort: old, NewPort: new}
 	}
+	status.SocketActivated = s.socketActivated(ctx)
+	if ports, ok := s.listeningPorts(ctx); ok {
+		status.ListeningPorts = ports
+		status.NotListening = !containsPort(ports, current)
+	} else {
+		status.ListeningPorts = []int{}
+	}
 	return status, nil
+}
+
+// Reapply makes sshd actually listen on its configured port (reloading
+// ssh.socket where socket activation is used) and opens it in ufw. It
+// repairs servers where an earlier change only restarted ssh.service.
+func (s *Service) Reapply(ctx context.Context) error {
+	current, err := s.CurrentPort(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.ufwAllow(ctx, current); err != nil {
+		return err
+	}
+	if err := s.restartSSH(ctx); err != nil {
+		return err
+	}
+	if err := s.requireListening(ctx, current); err != nil {
+		return err
+	}
+	s.logAudit(ctx, audit.LogEntry{Action: "ssh_port_reapply", Module: "ssh", Detail: fmt.Sprintf("re-applied SSH port %d", current)})
+	return nil
 }
 
 // BeginChange starts a two-phase port change: write a drop-in accepting both
@@ -125,11 +166,20 @@ func (s *Service) BeginChange(ctx context.Context, newPort int) error {
 	if err := s.restartSSH(ctx); err != nil {
 		return err
 	}
+	if err := s.requireListening(ctx, newPort); err != nil {
+		// Back to the old port only; it never stopped being allowed.
+		rollback := fmt.Sprintf("Port %d\n", current)
+		if s.writeDropIn(ctx, rollback) == nil {
+			_ = s.restartSSH(ctx)
+		}
+		_, _ = s.exec.RunSudo(ctx, "ufw", "delete", "allow", fmt.Sprintf("%d/tcp", newPort))
+		return err
+	}
 
 	if err := s.savePendingChange(ctx, current, newPort); err != nil {
 		return err
 	}
-	_ = s.audit.Log(ctx, audit.LogEntry{Action: "ssh_port_change_start", Module: "ssh", Detail: fmt.Sprintf("changing SSH port from %d to %d", current, newPort)})
+	s.logAudit(ctx, audit.LogEntry{Action: "ssh_port_change_start", Module: "ssh", Detail: fmt.Sprintf("changing SSH port from %d to %d", current, newPort)})
 	return nil
 }
 
@@ -154,13 +204,21 @@ func (s *Service) Finalize(ctx context.Context) error {
 	if err := s.restartSSH(ctx); err != nil {
 		return err
 	}
+	if err := s.requireListening(ctx, newPort); err != nil {
+		// Keep both ports so nobody is locked out; the change stays pending.
+		both := fmt.Sprintf("Port %d\nPort %d\n", oldPort, newPort)
+		if s.writeDropIn(ctx, both) == nil {
+			_ = s.restartSSH(ctx)
+		}
+		return err
+	}
 	// Best effort: an already-deleted rule is not an error.
 	_, _ = s.exec.RunSudo(ctx, "ufw", "delete", "allow", fmt.Sprintf("%d/tcp", oldPort))
 
 	if err := s.clearPendingChange(ctx); err != nil {
 		return err
 	}
-	_ = s.audit.Log(ctx, audit.LogEntry{Action: "ssh_port_change_finalize", Module: "ssh", Detail: fmt.Sprintf("finalized SSH port change from %d to %d", oldPort, newPort)})
+	s.logAudit(ctx, audit.LogEntry{Action: "ssh_port_change_finalize", Module: "ssh", Detail: fmt.Sprintf("finalized SSH port change from %d to %d", oldPort, newPort)})
 	return nil
 }
 
@@ -190,7 +248,7 @@ func (s *Service) Cancel(ctx context.Context) error {
 	if err := s.clearPendingChange(ctx); err != nil {
 		return err
 	}
-	_ = s.audit.Log(ctx, audit.LogEntry{Action: "ssh_port_change_cancel", Module: "ssh", Detail: fmt.Sprintf("cancelled SSH port change from %d to %d", oldPort, newPort)})
+	s.logAudit(ctx, audit.LogEntry{Action: "ssh_port_change_cancel", Module: "ssh", Detail: fmt.Sprintf("cancelled SSH port change from %d to %d", oldPort, newPort)})
 	return nil
 }
 
@@ -371,6 +429,27 @@ func (s *Service) ufwAllow(ctx context.Context, port int) error {
 }
 
 func (s *Service) restartSSH(ctx context.Context) error {
+	if s.socketActivated(ctx) {
+		// The socket generator turns sshd_config's Port lines into the
+		// socket's ListenStream on daemon-reload. ssh.service is stopped so
+		// no sshd keeps serving the old listening sockets; open sessions
+		// survive (ssh.service uses KillMode=process) and the next
+		// connection starts it again through the socket.
+		for _, args := range [][]string{
+			{"daemon-reload"},
+			{"stop", sshUnit},
+			{"restart", sshSocketUnit},
+		} {
+			result, err := s.exec.RunSudo(ctx, "systemctl", args...)
+			if err != nil {
+				return fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), err)
+			}
+			if result.ExitCode != 0 {
+				return fmt.Errorf("systemctl %s: %s", strings.Join(args, " "), strings.TrimSpace(result.Stderr))
+			}
+		}
+		return nil
+	}
 	result, err := s.exec.RunSudo(ctx, "systemctl", "restart", sshUnit)
 	if err != nil {
 		return fmt.Errorf("restart sshd: %w", err)
@@ -379,4 +458,78 @@ func (s *Service) restartSSH(ctx context.Context) error {
 		return fmt.Errorf("restart sshd: %s", strings.TrimSpace(result.Stderr))
 	}
 	return nil
+}
+
+// socketActivated reports whether ssh.socket is active.
+func (s *Service) socketActivated(ctx context.Context) bool {
+	result, err := s.exec.RunSudo(ctx, "systemctl", "is-active", "--quiet", sshSocketUnit)
+	return err == nil && result != nil && result.ExitCode == 0
+}
+
+// listeningPorts returns the bound TCP ports from ss; ok is false when ss
+// could not be read.
+func (s *Service) listeningPorts(ctx context.Context) ([]int, bool) {
+	result, err := s.exec.RunSudo(ctx, "ss", "-Hltn")
+	if err != nil || result == nil || result.ExitCode != 0 {
+		return nil, false
+	}
+	return parseListeningPorts(result.Stdout), true
+}
+
+// parseListeningPorts reads the local address column of `ss -Hltn`
+// (0.0.0.0:22, [::]:22, *:22, 127.0.0.1%lo:53).
+func parseListeningPorts(out string) []int {
+	seen := map[int]bool{}
+	ports := []int{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		local := fields[3]
+		i := strings.LastIndex(local, ":")
+		if i < 0 {
+			continue
+		}
+		port, err := strconv.Atoi(local[i+1:])
+		if err != nil || seen[port] {
+			continue
+		}
+		seen[port] = true
+		ports = append(ports, port)
+	}
+	return ports
+}
+
+func containsPort(ports []int, port int) bool {
+	for _, p := range ports {
+		if p == port {
+			return true
+		}
+	}
+	return false
+}
+
+// requireListening waits briefly for port to be bound after a restart.
+// When ss cannot be read the check is skipped rather than failing.
+func (s *Service) requireListening(ctx context.Context, port int) error {
+	for attempt := 0; attempt < 10; attempt++ {
+		ports, ok := s.listeningPorts(ctx)
+		if !ok || containsPort(ports, port) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.listenWait):
+		}
+	}
+	return model.NewDomainError("SSH_PORT_NOT_LISTENING",
+		fmt.Sprintf("sshd is configured for port %d but nothing listens on it after the restart", port), nil)
+}
+
+func (s *Service) logAudit(ctx context.Context, entry audit.LogEntry) {
+	if s.audit != nil {
+		_ = s.audit.Log(ctx, entry)
+	}
 }

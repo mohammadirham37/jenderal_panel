@@ -284,6 +284,8 @@ func NewRouter(deps Dependencies) http.Handler {
 				Post("/ssh/port/change/finalize", sshPortHandler.Finalize)
 			r.With(auth.RequirePermission(deps.RBAC, "ssh.manage")).
 				Delete("/ssh/port/change", sshPortHandler.Cancel)
+			r.With(auth.RequirePermission(deps.RBAC, "ssh.manage")).
+				Post("/ssh/port/reapply", sshPortHandler.Reapply)
 
 			// FrankenPHP (server-wide runtime for Laravel Octane)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).

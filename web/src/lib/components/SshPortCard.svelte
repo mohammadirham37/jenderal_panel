@@ -12,6 +12,9 @@
 		current_port: number;
 		panel_port: number;
 		pending_change: { old_port: number; new_port: number } | null;
+		listening_ports?: number[];
+		socket_activated?: boolean;
+		not_listening?: boolean;
 	}
 
 	let canManageSSH = $derived(hasPermission($permissions, 'ssh.view'));
@@ -92,6 +95,21 @@
 		}
 	}
 
+	async function reapplySSHPort() {
+		sshPortBusy = true;
+		sshPortMsg = '';
+		sshPortError = '';
+		try {
+			await api.post('/api/v1/ssh/port/reapply');
+			sshPortMsg = translate($language, 'srv.msgReapplied').replace('{port}', String(sshPort?.current_port));
+			await loadSSHPort();
+		} catch (err) {
+			sshPortError = err instanceof Error ? err.message : translate($language, 'srv.errorReapply');
+		} finally {
+			sshPortBusy = false;
+		}
+	}
+
 	onMount(() => {
 		loadSSHPort();
 	});
@@ -121,7 +139,28 @@
 			<div class="flex flex-wrap gap-4 text-sm text-gray-400 mb-4">
 				<span>{translate($language, 'srv.effectivePort')} <span class="text-white font-mono">{sshPort.current_port}</span></span>
 				<span>{translate($language, 'srv.panelPort')} <span class="text-white font-mono">{sshPort.panel_port}</span></span>
+				{#if sshPort.socket_activated}
+					<span class="rounded bg-gray-700 px-1.5 py-0.5 text-xs text-gray-300">ssh.socket</span>
+				{/if}
 			</div>
+
+			{#if sshPort.not_listening}
+				<div class="mb-4 p-3 bg-red-900/40 border border-red-700 rounded-lg text-sm text-red-200">
+					<p class="font-medium">
+						{translate($language, 'srv.notListening').replace('{port}', String(sshPort.current_port))}
+					</p>
+					<p class="mt-1 text-red-200/80">{translate($language, 'srv.notListeningHint')}</p>
+					{#if canChangeSSH}
+						<button
+							onclick={reapplySSHPort}
+							disabled={sshPortBusy}
+							class="mt-3 px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs rounded transition-colors cursor-pointer"
+						>
+							{translate($language, 'srv.reapply').replace('{port}', String(sshPort.current_port))}
+						</button>
+					{/if}
+				</div>
+			{/if}
 
 			{#if sshPort.pending_change}
 				<div class="p-3 bg-yellow-900/30 border border-yellow-700 rounded-lg text-sm text-yellow-300">

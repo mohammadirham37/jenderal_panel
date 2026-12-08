@@ -62,3 +62,12 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	httputil.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
+
+// Reapply makes sshd listen on its configured port again.
+func (h *Handler) Reapply(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.Reapply(r.Context()); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
