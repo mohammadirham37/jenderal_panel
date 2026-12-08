@@ -478,3 +478,25 @@ func TestRenderVhost_ReverseProxyWithoutUpstreamFallsBackToStatic(t *testing.T) 
 		t.Errorf("fallback should serve the placeholder docroot, got:\n%s", output)
 	}
 }
+
+func TestRenderTLSVhostHSTSIsOptIn(t *testing.T) {
+	base := VhostData{Domain: "example.com", DocumentRoot: "/home/web_site/public", LogDir: "/home/web_site/logs", AppType: "static"}
+	off, err := RenderTLSVhost(TLSVhostData{VhostData: base, TLSDomain: "example.com", CertificatePath: "/c", PrivateKeyPath: "/k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(off, "Strict-Transport-Security") {
+		t.Fatalf("HSTS sent without opting in:\n%s", off)
+	}
+	on, err := RenderTLSVhost(TLSVhostData{VhostData: base, TLSDomain: "example.com", CertificatePath: "/c", PrivateKeyPath: "/k", HSTS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(on, `add_header Strict-Transport-Security "max-age=31536000" always;`) {
+		t.Fatalf("HSTS header missing:\n%s", on)
+	}
+	// The HTTP vhost never carries HSTS (browsers ignore it over HTTP).
+	if http, _ := RenderVhost(base); strings.Contains(http, "Strict-Transport-Security") {
+		t.Fatal("HSTS in the HTTP vhost")
+	}
+}

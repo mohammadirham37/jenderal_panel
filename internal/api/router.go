@@ -626,6 +626,10 @@ func NewRouter(deps Dependencies) http.Handler {
 			// so website-level permissions are enough here)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
 				Get("/websites/{id}/ssl", sslHandler.ListForWebsite)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
+				Get("/websites/{id}/hsts", sslHandler.GetHSTS)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Put("/websites/{id}/hsts", sslHandler.SetHSTS)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Post("/websites/{id}/ssl/issue", sslHandler.IssueForWebsite)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).

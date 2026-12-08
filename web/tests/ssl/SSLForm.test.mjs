@@ -89,3 +89,18 @@ test('omits website ownership from scoped custom installation', () => {
 		}
 	);
 });
+
+test('sends hsts only when the box is ticked', () => {
+	assert.deepEqual(
+		buildWebsiteSSLInstallRequest('letsencrypt', 'site1', { domain: 'example.com', hsts: true }),
+		{ path: '/api/v1/websites/site1/ssl/issue', body: { domain: 'example.com', hsts: true } }
+	);
+	assert.equal(
+		'hsts' in buildWebsiteSSLInstallRequest('custom', 'site1', { domain: 'example.com', certificatePEM: 'C', privateKeyPEM: 'K' }).body,
+		false
+	);
+	assert.equal(
+		buildWebsiteSSLInstallRequest('custom', 'site1', { domain: 'example.com', certificatePEM: 'C', privateKeyPEM: 'K', hsts: true }).body.hsts,
+		true
+	);
+});

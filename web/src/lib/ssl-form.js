@@ -38,11 +38,15 @@ export function buildSSLInstallRequest(mode, values) {
 /**
  * @param {'letsencrypt' | 'custom'} mode
  * @param {string} websiteID
- * @param {{ domain: string, certificatePEM?: string, privateKeyPEM?: string, wildcard?: boolean, cfToken?: string }} values
+ * @param {{ domain: string, certificatePEM?: string, privateKeyPEM?: string, wildcard?: boolean, cfToken?: string, hsts?: boolean }} values
  */
 export function buildWebsiteSSLInstallRequest(mode, websiteID, values) {
 	const operationAPI = websiteOperationAPI(websiteID);
+	/** @type {{ domain: string, hsts?: boolean }} */
 	const body = { domain: values.domain.trim() };
+	// Only sent when ticked: leaving it unticked keeps the site's current
+	// HSTS choice (a renewal never turns HSTS off).
+	if (values.hsts) body.hsts = true;
 
 	if (mode === 'custom') {
 		return {

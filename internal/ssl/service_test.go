@@ -43,6 +43,7 @@ func setupTestDB(t *testing.T) *sql.DB {
 		error_message TEXT,
 		ssl_enabled   INTEGER NOT NULL DEFAULT 0,
 		force_https   INTEGER NOT NULL DEFAULT 1,
+		hsts_enabled  INTEGER NOT NULL DEFAULT 0,
 		proxy_scheme TEXT NOT NULL DEFAULT '',
 		proxy_host TEXT NOT NULL DEFAULT '',
 		proxy_port INTEGER NOT NULL DEFAULT 0,
@@ -1263,4 +1264,30 @@ type acmeError struct {
 
 func (e *acmeError) Error() string {
 	return e.msg
+}
+
+func TestSetHSTSStoresChoiceAndFeedsTheTLSVhost(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	insertTestWebsite(t, db, "ws-hsts", "hsts.example.com")
+	svc := newTestService(t, db, &MockACMEClient{})
+	ctx := context.Background()
+
+	if on, err := svc.HSTSEnabled(ctx, "ws-hsts"); err != nil || on {
+		t.Fatalf("default HSTS = %v, %v; want off", on, err)
+	}
+	// No active certificate: the choice is stored for the next install.
+	if err := svc.SetHSTS(ctx, "ws-hsts", true); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := svc.HSTSEnabled(ctx, "ws-hsts"); !on {
+		t.Fatal("HSTS not stored")
+	}
+	site, err := svc.loadSiteForDomain(ctx, "ws-hsts", "hsts.example.com")
+	if err != nil || !site.HSTS {
+		t.Fatalf("site.HSTS = %v, %v", site.HSTS, err)
+	}
+	if _, err := svc.HSTSEnabled(ctx, "missing"); err == nil {
+		t.Fatal("unknown website accepted")
+	}
 }

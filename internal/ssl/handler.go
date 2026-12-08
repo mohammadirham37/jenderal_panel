@@ -42,6 +42,9 @@ type issueRequest struct {
 	Wildcard    bool   `json:"wildcard"`
 	DNSProvider string `json:"dns_provider,omitempty"`
 	DNSToken    string `json:"dns_token,omitempty"`
+	// HSTS turns on Strict-Transport-Security before the HTTPS vhost is
+	// written; false leaves the website's current choice unchanged.
+	HSTS bool `json:"hsts"`
 }
 
 type customRequest struct {
@@ -49,6 +52,7 @@ type customRequest struct {
 	Domain         string `json:"domain"`
 	CertificatePEM string `json:"certificate_pem"`
 	PrivateKeyPEM  string `json:"private_key_pem"`
+	HSTS           bool   `json:"hsts"`
 }
 
 type autoRenewRequest struct {
@@ -77,6 +81,12 @@ func (h *Handler) IssueForWebsite(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.requireWebsite(r.Context(), websiteID); err != nil {
 		httputil.HandleError(w, err)
 		return
+	}
+	if req.HSTS {
+		if err := h.svc.storeHSTS(r.Context(), websiteID, true); err != nil {
+			httputil.HandleError(w, err)
+			return
+		}
 	}
 
 	cert, err := h.svc.IssueWithChallenge(r.Context(), websiteID, req.Domain, ChallengeOptions{
@@ -135,6 +145,12 @@ func (h *Handler) InstallCustomForWebsite(w http.ResponseWriter, r *http.Request
 	if err := h.svc.requireWebsite(r.Context(), websiteID); err != nil {
 		httputil.HandleError(w, err)
 		return
+	}
+	if req.HSTS {
+		if err := h.svc.storeHSTS(r.Context(), websiteID, true); err != nil {
+			httputil.HandleError(w, err)
+			return
+		}
 	}
 	h.installCustom(w, r, websiteID, req)
 }
@@ -332,4 +348,38 @@ func (h *Handler) DeleteForWebsite(w http.ResponseWriter, r *http.Request) {
 	}
 	h.logAction(r, "delete_ssl", cert.ID, "deleted SSL certificate for website "+cert.WebsiteID)
 	httputil.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type hstsRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// GetHSTS handles GET /api/v1/websites/{id}/hsts.
+func (h *Handler) GetHSTS(w http.ResponseWriter, r *http.Request) {
+	enabled, err := h.svc.HSTSEnabled(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, hstsRequest{Enabled: enabled})
+}
+
+// SetHSTS handles PUT /api/v1/websites/{id}/hsts.
+func (h *Handler) SetHSTS(w http.ResponseWriter, r *http.Request) {
+	websiteID := chi.URLParam(r, "id")
+	var req hstsRequest
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	if err := h.svc.SetHSTS(r.Context(), websiteID, req.Enabled); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	state := "disabled"
+	if req.Enabled {
+		state = "enabled"
+	}
+	h.logAction(r, "update_hsts", websiteID, "HSTS "+state)
+	httputil.JSON(w, http.StatusOK, req)
 }

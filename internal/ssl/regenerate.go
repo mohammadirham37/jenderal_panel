@@ -2,6 +2,8 @@ package ssl
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -66,6 +68,7 @@ func (s *Service) rewriteTLSVhost(ctx context.Context, site siteRecord, domain s
 		TLSDomain:       domain,
 		CertificatePath: certPath,
 		PrivateKeyPath:  keyPath,
+		HSTS:            site.HSTS,
 	})
 	if err != nil {
 		return fmt.Errorf("render HTTPS configuration for %s: %w", domain, err)
@@ -106,5 +109,50 @@ func (s *Service) rewriteTLSVhost(ctx context.Context, site siteRecord, domain s
 	}
 	_, _ = s.exec.RunSudo(ctx, "rm", "-f", backupPath)
 	*written = true
+	return nil
+}
+
+// HSTSEnabled reports whether the website sends Strict-Transport-Security.
+func (s *Service) HSTSEnabled(ctx context.Context, websiteID string) (bool, error) {
+	var enabled int
+	if err := s.db.QueryRowContext(ctx, `SELECT hsts_enabled FROM websites WHERE id = ?`, websiteID).Scan(&enabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, model.ErrNotFound
+		}
+		return false, fmt.Errorf("read HSTS setting: %w", err)
+	}
+	return enabled == 1, nil
+}
+
+// SetHSTS stores the website's HSTS choice and re-renders its HTTPS vhosts
+// so the header is added or removed right away. Sites without an active
+// certificate only store the choice; it applies when one is installed. A
+// failed regeneration restores the previous value.
+func (s *Service) SetHSTS(ctx context.Context, websiteID string, enabled bool) error {
+	previous, err := s.HSTSEnabled(ctx, websiteID)
+	if err != nil {
+		return err
+	}
+	if err := s.storeHSTS(ctx, websiteID, enabled); err != nil {
+		return err
+	}
+	if previous == enabled {
+		return nil
+	}
+	if err := s.RegenerateTLSVhost(ctx, websiteID); err != nil {
+		_ = s.storeHSTS(ctx, websiteID, previous)
+		return err
+	}
+	return nil
+}
+
+func (s *Service) storeHSTS(ctx context.Context, websiteID string, enabled bool) error {
+	value := 0
+	if enabled {
+		value = 1
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE websites SET hsts_enabled = ? WHERE id = ?`, value, websiteID); err != nil {
+		return fmt.Errorf("save HSTS setting: %w", err)
+	}
 	return nil
 }

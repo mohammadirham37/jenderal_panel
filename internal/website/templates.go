@@ -61,6 +61,8 @@ type TLSVhostData struct {
 	TLSDomain       string
 	CertificatePath string
 	PrivateKeyPath  string
+	// HSTS adds Strict-Transport-Security (one year, this host only).
+	HSTS bool
 }
 
 // PoolData holds variables for rendering a PHP-FPM pool configuration.
@@ -290,7 +292,8 @@ const profileTLSTemplate = `{{ .Directives.Header }}server {
     ssl_certificate {{ .CertificatePath }};
     ssl_certificate_key {{ .PrivateKeyPath }};
     ssl_protocols TLSv1.2 TLSv1.3;
-{{ .Directives.Server }}
+{{ if .HSTS }}    add_header Strict-Transport-Security "max-age=31536000" always;
+{{ end }}{{ .Directives.Server }}
 {{ .Directives.Location }}
 {{ .Directives.PHP }}
 {{ .Directives.Hidden }}

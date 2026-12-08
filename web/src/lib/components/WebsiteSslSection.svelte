@@ -50,6 +50,9 @@
 	let certificatePEM = $state('');
 	let privateKeyPEM = $state('');
 	let issuing = $state(false);
+	let issueHSTS = $state(false);
+	let hstsEnabled = $state(false);
+	let hstsBusy = $state(false);
 	let issueDomains = $derived(website ? domainsForWebsite([website], website.id) : []);
 
 	// Confirm dialogs
@@ -179,7 +182,8 @@
 				certificatePEM,
 				privateKeyPEM,
 				wildcard: wildcardIssue,
-				cfToken: wildcardToken
+				cfToken: wildcardToken,
+				hsts: issueHSTS
 			});
 			const installed = await api.post<SSLCertificate>(request.path, request.body);
 			if (!isCurrent(requestedWebsiteID, loadGeneration)) return;
@@ -192,6 +196,7 @@
 			);
 			closeIssueForm();
 			await loadCertificates(requestedWebsiteID);
+			void loadHSTS(requestedWebsiteID);
 		} catch (err) {
 			if (isCurrent(requestedWebsiteID, loadGeneration)) {
 				toast.error(err instanceof Error ? err.message : translate($language, 'wss.errInstall'));
@@ -274,8 +279,35 @@
 		}
 	}
 
+	async function loadHSTS(requestedWebsiteID: string) {
+		if (!requestedWebsiteID) return;
+		try {
+			const res = await api.get<{ enabled: boolean }>(`/api/v1/websites/${encodeURIComponent(requestedWebsiteID)}/hsts`);
+			if (requestedWebsiteID === websiteID) hstsEnabled = res.enabled;
+		} catch {
+			// Older panels without the endpoint: leave the toggle off.
+		}
+	}
+
+	async function toggleHSTS() {
+		if (!website || hstsBusy) return;
+		const next = !hstsEnabled;
+		if (next && !confirm(translate($language, 'wss.hstsConfirm'))) return;
+		hstsBusy = true;
+		try {
+			await api.put(`/api/v1/websites/${encodeURIComponent(website.id)}/hsts`, { enabled: next });
+			hstsEnabled = next;
+			toast.success(translate($language, next ? 'wss.hstsOn' : 'wss.hstsOff'));
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : translate($language, 'wss.errHsts'));
+		} finally {
+			hstsBusy = false;
+		}
+	}
+
 	function openIssueForm() {
 		installMode = 'letsencrypt';
+		issueHSTS = hstsEnabled;
 		issueDomain = issueDomains[0] || '';
 		certificatePEM = '';
 		privateKeyPEM = '';
@@ -287,6 +319,7 @@
 	function openReplaceForm(cert: SSLCertificate) {
 		installMode = 'custom';
 		issueDomain = cert.domain;
+		issueHSTS = hstsEnabled;
 		certificatePEM = '';
 		privateKeyPEM = '';
 		showIssueForm = true;
@@ -303,6 +336,8 @@
 	$effect(() => {
 		forceHTTPS = website?.force_https ?? true;
 		void loadCertificates(website?.id ?? '');
+		hstsEnabled = false;
+		void loadHSTS(website?.id ?? '');
 	});
 
 	onDestroy(() => {
@@ -403,6 +438,17 @@
 					</div>
 				</div>
 			{/if}
+			<div class="mt-4 rounded-lg border border-gray-700 bg-gray-900/50 p-3">
+				<div class="flex items-start gap-2">
+					<input id="ssl-hsts" type="checkbox" bind:checked={issueHSTS} disabled={hstsEnabled}
+						class="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500" />
+					<label for="ssl-hsts" class="text-xs text-gray-300">
+						<span class="font-medium text-white">{translate($language, 'wss.hstsEnable')}</span>
+						{#if hstsEnabled}<span class="ml-1 text-green-300">({translate($language, 'wss.hstsAlready')})</span>{/if}
+						<span class="mt-0.5 block text-gray-400">{translate($language, 'wss.hstsDesc')}</span>
+					</label>
+				</div>
+			</div>
 			<div class="mt-4">
 				<button
 					onclick={issueCertificate}
@@ -432,6 +478,33 @@
 				>
 					<span
 						class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 {forceHTTPS ? 'translate-x-4' : 'translate-x-0'}"
+					></span>
+				</button>
+			</div>
+		</div>
+	{/if}
+
+	<!-- HSTS -->
+	{#if hasActiveCert}
+		<div class="bg-gray-800 rounded-lg border border-gray-700 p-5">
+			<div class="flex items-start justify-between gap-4">
+				<div>
+					<h4 class="text-sm font-semibold text-white">HSTS (Strict-Transport-Security)</h4>
+					<p class="text-xs text-gray-400 mt-1">{translate($language, 'wss.hstsDesc')}</p>
+					{#if hstsEnabled}
+						<code class="mt-2 inline-block rounded bg-gray-950 px-2 py-0.5 text-[11px] text-gray-300">Strict-Transport-Security: max-age=31536000</code>
+					{/if}
+				</div>
+				<button
+					onclick={toggleHSTS}
+					disabled={hstsBusy}
+					role="switch"
+					aria-checked={hstsEnabled}
+					aria-label="HSTS"
+					class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50 {hstsEnabled ? 'bg-green-600' : 'bg-gray-600'}"
+				>
+					<span
+						class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 {hstsEnabled ? 'translate-x-4' : 'translate-x-0'}"
 					></span>
 				</button>
 			</div>
