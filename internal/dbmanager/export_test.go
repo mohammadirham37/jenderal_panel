@@ -2,10 +2,12 @@ package dbmanager
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/executor"
 )
@@ -137,5 +139,81 @@ func TestPrepareExportDatabaseSurfacesDumpErrors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "connection to database failed") {
 		t.Errorf("error must carry the engine stderr, got %v", err)
+	}
+}
+
+// A multi-GB dump runs far past the executor's 30-second default; the export
+// must give pg_dump its own long deadline or it is killed (exit -1).
+func TestPrepareExportDatabaseGivesTheDumpALongDeadline(t *testing.T) {
+	var deadline time.Time
+	var hasDeadline bool
+	mock := &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoStreamSplitFunc: func(ctx context.Context, stdoutW, stderrW io.Writer, name string, args ...string) (int, error) {
+			deadline, hasDeadline = ctx.Deadline()
+			_, err := io.WriteString(stdoutW, "SELECT 1;")
+			return 0, err
+		},
+	}
+	svc := newTestService(t, mock)
+	mdb, err := svc.CreateDatabase(context.Background(), "bigdb", "postgresql", "utf8", "admin-user")
+	if err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+	if _, err := svc.PrepareExportDatabase(context.Background(), mdb.ID, "sql.gz"); err != nil {
+		t.Fatalf("PrepareExportDatabase: %v", err)
+	}
+	if !hasDeadline || time.Until(deadline) < time.Hour {
+		t.Errorf("dump deadline = %v (set %v), want at least an hour", deadline, hasDeadline)
+	}
+}
+
+// sql.gz is compressed while dumping, so the temp file holds the compressed
+// bytes and the download is valid gzip of the dump.
+func TestPrepareExportDatabaseGzipsWhileDumping(t *testing.T) {
+	dump := strings.Repeat("INSERT INTO t VALUES (1);\n", 1000)
+	mock := &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoStreamSplitFunc: func(ctx context.Context, stdoutW, stderrW io.Writer, name string, args ...string) (int, error) {
+			_, err := io.WriteString(stdoutW, dump)
+			return 0, err
+		},
+	}
+	svc := newTestService(t, mock)
+	mdb, err := svc.CreateDatabase(context.Background(), "gzdb", "postgresql", "utf8", "admin-user")
+	if err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+	exp, err := svc.PrepareExportDatabase(context.Background(), mdb.ID, "sql.gz")
+	if err != nil {
+		t.Fatalf("PrepareExportDatabase: %v", err)
+	}
+	if exp.Size <= 0 || exp.Size >= int64(len(dump)) {
+		t.Errorf("Size = %d, want the compressed size (< %d)", exp.Size, len(dump))
+	}
+	var out bytes.Buffer
+	if err := exp.Write(&out); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if int64(out.Len()) != exp.Size {
+		t.Errorf("wrote %d bytes, Size says %d", out.Len(), exp.Size)
+	}
+	zr, err := gzip.NewReader(&out)
+	if err != nil {
+		t.Fatalf("download is not gzip: %v", err)
+	}
+	got, _ := io.ReadAll(zr)
+	if string(got) != dump {
+		t.Error("decompressed download differs from the dump")
 	}
 }

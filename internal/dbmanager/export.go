@@ -54,14 +54,20 @@ func dumpCommand(engineName, database string) (string, []string, error) {
 type ExportStream struct {
 	Filename    string
 	ContentType string
-	Write       func(w io.Writer) error
+	// Size is the exact byte length Write will produce.
+	Size  int64
+	Write func(w io.Writer) error
 }
+
+// exportDumpTimeout bounds one database dump; multi-GB databases take many
+// minutes, far beyond the executor's short default deadline.
+const exportDumpTimeout = 6 * time.Hour
 
 // PrepareExportDatabase dumps a managed database in the requested format to
 // a temporary file and returns a stream for serving it. The dump happens
 // during preparation so dump failures produce a clean error instead of a
-// truncated download; the file is then streamed (optionally gzip-compressed)
-// without loading it whole into memory.
+// truncated download; the file (already gzip-compressed for sql.gz) is then
+// streamed without loading it whole into memory.
 func (s *Service) PrepareExportDatabase(ctx context.Context, id, format string) (*ExportStream, error) {
 	opts, err := exportOptionsFor(format)
 	if err != nil {
@@ -79,11 +85,16 @@ func (s *Service) PrepareExportDatabase(ctx context.Context, id, format string) 
 		return nil, fmt.Errorf("query managed database: %w", err)
 	}
 
-	tmp, err := os.CreateTemp("", "jenderal-export-*.sql")
+	tmp, err := os.CreateTemp("", "jenderal-export-*"+opts.Extension)
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
+	fail := func(err error) (*ExportStream, error) {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return nil, err
+	}
 
 	// Stream the dump straight from the engine into the temp file the panel
 	// process owns. A shell redirect here would make the writing identity
@@ -91,23 +102,52 @@ func (s *Service) PrepareExportDatabase(ctx context.Context, id, format string) 
 	// file owner and fail the redirect with permission denied.
 	bin, args, err := dbdump.DumpCommand(engineName, name)
 	if err != nil {
-		os.Remove(tmpPath)
-		return nil, err
+		return fail(err)
 	}
+
+	// sql.gz is compressed while dumping: the temp file then holds only the
+	// compressed bytes, so a multi-GB database does not need its full
+	// uncompressed size free in the temp directory.
+	var dest io.Writer = tmp
+	var zw *gzip.Writer
+	if opts.Gzip {
+		zw = gzip.NewWriter(tmp)
+		dest = zw
+	}
+
+	// The executor's default deadline (30s) is meant for short commands; a
+	// large dump needs far longer and would be killed mid-way (exit -1). The
+	// request context still cancels the dump when the client goes away.
+	dumpCtx, cancel := context.WithTimeout(ctx, exportDumpTimeout)
+	defer cancel()
+
 	var stderrBuf bytes.Buffer
-	exit, streamErr := s.exec.RunSudoStreamSplit(ctx, tmp, &stderrBuf, bin, args...)
-	tmp.Close()
+	exit, streamErr := s.exec.RunSudoStreamSplit(dumpCtx, dest, &stderrBuf, bin, args...)
 	if streamErr != nil {
-		os.Remove(tmpPath)
-		return nil, fmt.Errorf("database dump: %w", streamErr)
+		return fail(fmt.Errorf("database dump: %w", streamErr))
 	}
 	if exit != 0 {
-		os.Remove(tmpPath)
 		detail := strings.TrimSpace(stderrBuf.String())
 		if detail == "" {
 			detail = fmt.Sprintf("exit status %d", exit)
+			if exit < 0 {
+				detail = "the dump was interrupted (exit status -1): it ran out of time or the request was cancelled"
+			}
 		}
-		return nil, model.NewDomainError("DB_DUMP_FAILED", detail, nil)
+		return fail(model.NewDomainError("DB_DUMP_FAILED", detail, nil))
+	}
+	if zw != nil {
+		if err := zw.Close(); err != nil {
+			return fail(fmt.Errorf("compress dump: %w", err))
+		}
+	}
+	info, err := tmp.Stat()
+	if err != nil {
+		return fail(fmt.Errorf("stat dump: %w", err))
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return nil, fmt.Errorf("write dump: %w", err)
 	}
 
 	filename := fmt.Sprintf("%s-%s%s", name,
@@ -116,6 +156,7 @@ func (s *Service) PrepareExportDatabase(ctx context.Context, id, format string) 
 	return &ExportStream{
 		Filename:    filename,
 		ContentType: opts.ContentType,
+		Size:        info.Size(),
 		Write: func(w io.Writer) error {
 			defer os.Remove(tmpPath)
 			f, err := os.Open(tmpPath)
@@ -123,14 +164,7 @@ func (s *Service) PrepareExportDatabase(ctx context.Context, id, format string) 
 				return fmt.Errorf("open dump: %w", err)
 			}
 			defer f.Close()
-
-			dest := w
-			if opts.Gzip {
-				zw := gzip.NewWriter(w)
-				defer zw.Close()
-				dest = zw
-			}
-			if _, err := io.Copy(dest, f); err != nil {
+			if _, err := io.Copy(w, f); err != nil {
 				return fmt.Errorf("stream dump: %w", err)
 			}
 			return nil

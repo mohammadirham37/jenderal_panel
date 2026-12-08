@@ -552,6 +552,7 @@ func (h *Handler) ExportDatabase(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", exp.ContentType)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+exp.Filename+`"`)
+	w.Header().Set("Content-Length", strconv.FormatInt(exp.Size, 10))
 	// Errors after this point can only abort the connection mid-download.
 	_ = exp.Write(w)
 }
