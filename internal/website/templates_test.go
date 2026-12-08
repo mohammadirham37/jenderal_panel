@@ -500,3 +500,25 @@ func TestRenderTLSVhostHSTSIsOptIn(t *testing.T) {
 		t.Fatal("HSTS in the HTTP vhost")
 	}
 }
+
+// A long domain must not produce a map variable nginx cannot fit in
+// variables_hash (default bucket 64 bytes: "could not build variables_hash").
+func TestWebsocketMapVarStaysShortForLongDomains(t *testing.T) {
+	long := "api-gateway-service.production.my-very-long-company-name.example.co.id"
+	other := "api-gateway-service.production.another-company.example.co.id"
+	for _, tls := range []bool{false, true} {
+		name := "jenderal_app_" + websocketMapSuffix(long, tls)
+		if len(name) > 48 {
+			t.Errorf("variable %q is %d bytes, want <= 48", name, len(name))
+		}
+		if websocketMapSuffix(long, tls) == websocketMapSuffix(other, tls) {
+			t.Error("distinct long domains must get distinct variables")
+		}
+	}
+	if websocketMapSuffix(long, false) == websocketMapSuffix(long, true) {
+		t.Error("http and https variables must differ")
+	}
+	if got := websocketMapSuffix("app.example.com", false); got != "app_example_com_ws" {
+		t.Errorf("short domains keep their readable name, got %q", got)
+	}
+}

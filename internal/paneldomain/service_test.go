@@ -103,3 +103,15 @@ func TestRenderVhostCarriesConfiguredBodySize(t *testing.T) {
 		t.Errorf("tls vhost should carry the configured body size twice, got %d", n)
 	}
 }
+
+func TestWSMapVarStaysShortForLongDomains(t *testing.T) {
+	long := "panel.production.my-very-long-company-name.example.co.id"
+	for _, tls := range []bool{false, true} {
+		if v := wsMapVar(long, tls); len(v) > 48 {
+			t.Errorf("variable %q is %d bytes, want <= 48", v, len(v))
+		}
+	}
+	if got := wsMapVar("panel.example.com", false); got != "$jenderal_ws_panel_example_com" {
+		t.Errorf("short domains keep their name, got %q", got)
+	}
+}

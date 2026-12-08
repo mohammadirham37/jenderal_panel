@@ -17,11 +17,29 @@ var nginxVarSanitizer = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 // suffix so proxy sites (Octane and app services) — including the HTTP +
 // HTTPS vhost pair of one site — never redefine the same map.
 func websocketMapSuffix(domain string, tls bool) string {
-	suffix := nginxVarSanitizer.ReplaceAllString(domain, "_")
+	suffix := shortNginxVarPart(domain)
 	if tls {
 		return suffix + "_wss"
 	}
 	return suffix + "_ws"
+}
+
+// maxNginxVarPart caps the domain-derived part of a variable name. nginx
+// stores every variable name in variables_hash, whose default bucket size
+// (64 bytes, including an 8-byte pointer and length) rejects long names with
+// "could not build variables_hash"; a long domain must not break nginx -t.
+const maxNginxVarPart = 24
+
+// shortNginxVarPart turns a domain into a variable-name fragment: the
+// sanitized domain when short enough, otherwise a readable prefix plus a
+// hash of the whole domain so distinct domains stay distinct.
+func shortNginxVarPart(domain string) string {
+	part := nginxVarSanitizer.ReplaceAllString(domain, "_")
+	if len(part) <= maxNginxVarPart {
+		return part
+	}
+	sum := sha256.Sum256([]byte(domain))
+	return part[:maxNginxVarPart-11] + "_" + hex.EncodeToString(sum[:5])
 }
 
 // VhostData holds variables for rendering an Nginx virtual host configuration.

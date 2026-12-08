@@ -7,8 +7,10 @@ package paneldomain
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"log"
@@ -168,12 +170,19 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 
 var wsVarSanitizer = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 
+// wsMapVar names the panel vhost's WebSocket map variable. The domain part
+// is capped (readable prefix + hash) so a long domain cannot overflow
+// nginx's variables_hash_bucket_size.
 func wsMapVar(domain string, tls bool) string {
-	suffix := wsVarSanitizer.ReplaceAllString(domain, "_")
-	if tls {
-		return suffix + "_wss"
+	part := wsVarSanitizer.ReplaceAllString(domain, "_")
+	if len(part) > 24 {
+		sum := sha256.Sum256([]byte(domain))
+		part = part[:13] + "_" + hex.EncodeToString(sum[:5])
 	}
-	return suffix + "_ws"
+	if tls {
+		return "$jenderal_ws_" + part + "_wss"
+	}
+	return "$jenderal_ws_" + part
 }
 
 const proxyLocation = `    location / {
@@ -207,7 +216,7 @@ func proxyTLSVerifyOff(upstream string) string {
 // renderHTTPVhost renders the port-80 vhost: ACME challenges plus a plain
 // proxy so the domain works even before the certificate exists.
 func renderHTTPVhost(domain, webroot, upstream, bodySize string) string {
-	mapVar := "$jenderal_ws_" + wsVarSanitizer.ReplaceAllString(domain, "_")
+	mapVar := wsMapVar(domain, false)
 	return `# Managed by Jenderal Panel (panel domain)
 map $http_upgrade ` + mapVar + ` {
     default upgrade;
@@ -241,7 +250,7 @@ server {
 // must carry both — a TLS-only vhost would strand HTTP-01 renewals on the
 // default port-80 server of whichever site claims it.
 func renderTLSVhost(domain, upstream, certPath, keyPath, webroot, bodySize string) string {
-	mapVar := "$jenderal_ws_" + wsVarSanitizer.ReplaceAllString(domain, "_") + "_wss"
+	mapVar := wsMapVar(domain, true)
 	return `# Managed by Jenderal Panel (panel domain)
 map $http_upgrade ` + mapVar + ` {
     default upgrade;
