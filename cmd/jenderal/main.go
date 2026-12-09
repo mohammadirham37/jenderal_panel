@@ -43,6 +43,7 @@ import (
 	"github.com/mohammadirham37/jenderal_panel/internal/nodejs"
 	"github.com/mohammadirham37/jenderal_panel/internal/notification"
 	"github.com/mohammadirham37/jenderal_panel/internal/paneldomain"
+	"github.com/mohammadirham37/jenderal_panel/internal/paneltmp"
 	"github.com/mohammadirham37/jenderal_panel/internal/php"
 	"github.com/mohammadirham37/jenderal_panel/internal/process"
 	"github.com/mohammadirham37/jenderal_panel/internal/queue"
@@ -237,6 +238,11 @@ func cmdServe() {
 	if err := database.Migrate(db); err != nil {
 		logger.Error("migration failed", "error", err)
 		os.Exit(1)
+	}
+
+	// Large uploads and dumps must not land on a tmpfs /tmp (Ubuntu 26.04).
+	if err := paneltmp.Setup(paneltmp.Dir); err != nil {
+		logger.Warn("disk-backed temp directory unavailable; using the system default", "error", err)
 	}
 
 	exec := executor.NewExecutor(30 * time.Second)
