@@ -6,11 +6,13 @@ import (
 	"compress/gzip"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/dbdump"
 	"github.com/mohammadirham37/jenderal_panel/internal/model"
@@ -38,6 +40,10 @@ func restoreCommand(engineName, database string) (string, []string, error) {
 // as the database superuser, so objects owned by other roles are
 // dropped/recreated just like a manual superuser restore.
 func (s *Service) RestoreDatabase(ctx context.Context, id string, dump io.Reader) error {
+	return restoreError(s.restoreDatabase(ctx, id, dump))
+}
+
+func (s *Service) restoreDatabase(ctx context.Context, id string, dump io.Reader) error {
 	var name, engineName string
 	err := s.db.QueryRowContext(ctx,
 		`SELECT name, engine FROM managed_databases WHERE id = ?`, id,
@@ -90,14 +96,15 @@ func (s *Service) RestoreDatabase(ctx context.Context, id string, dump io.Reader
 		return err
 	}
 
+	restoreCtx, cancel := context.WithTimeout(ctx, restoreTimeout)
+	defer cancel()
 	var stderrBuf bytes.Buffer
-	exit, err := s.exec.RunSudoWithInputStream(ctx, in, &stderrBuf, bin, args...)
+	exit, err := s.exec.RunSudoWithInputStream(restoreCtx, in, &stderrBuf, bin, args...)
 	if err != nil {
 		return fmt.Errorf("database restore: %w", err)
 	}
 	if exit != 0 {
-		return model.NewDomainError("DB_RESTORE_FAILED",
-			strings.TrimSpace(stderrBuf.String()), nil)
+		return restoreExitError(exit, stderrBuf.String())
 	}
 	return nil
 }
@@ -108,6 +115,10 @@ func (s *Service) RestoreDatabase(ctx context.Context, id string, dump io.Reader
 // databases the database user can write to are affected and the engine's
 // permission errors surface as-is.
 func (s *Service) ManageRestore(ctx context.Context, token, database string, dump io.Reader) error {
+	return restoreError(s.manageRestore(ctx, token, database, dump))
+}
+
+func (s *Service) manageRestore(ctx context.Context, token, database string, dump io.Reader) error {
 	session, err := s.manageSessionFor(token)
 	if err != nil {
 		return err
@@ -170,14 +181,15 @@ func (s *Service) ManageRestore(ctx context.Context, token, database string, dum
 		env = postgresPasswordEnv(session.Password)
 	}
 
+	restoreCtx, cancel := context.WithTimeout(ctx, restoreTimeout)
+	defer cancel()
 	var stderrBuf bytes.Buffer
-	exit, err := s.exec.RunSudoWithInputStreamEnv(ctx, env, in, &stderrBuf, bin, args...)
+	exit, err := s.exec.RunSudoWithInputStreamEnv(restoreCtx, env, in, &stderrBuf, bin, args...)
 	if err != nil {
 		return fmt.Errorf("database restore: %w", err)
 	}
 	if exit != 0 {
-		return model.NewDomainError("DB_RESTORE_FAILED",
-			strings.TrimSpace(stderrBuf.String()), nil)
+		return restoreExitError(exit, stderrBuf.String())
 	}
 	// psql exits 0 even when statements fail, so a restore that applied
 	// nothing must not look successful: surface the real errors from stderr.
@@ -187,6 +199,41 @@ func (s *Service) ManageRestore(ctx context.Context, token, database string, dum
 		}
 	}
 	return nil
+}
+
+// restoreTimeout bounds one restore. Dumps of hundreds of MB take minutes,
+// far beyond the executor's short default deadline that used to kill them.
+const restoreTimeout = 6 * time.Hour
+
+// restoreExitError reports a failed database client run with its stderr, or
+// a plain explanation when there is none (exit -1 means it was killed).
+func restoreExitError(exit int, stderr string) error {
+	detail := strings.TrimSpace(stderr)
+	if len(detail) > 2000 {
+		detail = detail[:2000] + "…"
+	}
+	if detail == "" {
+		if exit < 0 {
+			detail = "the restore was interrupted (exit status -1): it ran out of time or the request was cancelled"
+		} else {
+			detail = fmt.Sprintf("the database client exited with status %d", exit)
+		}
+	}
+	return model.NewDomainError("DB_RESTORE_FAILED", detail, nil)
+}
+
+// restoreError turns failures outside the engine (truncated gzip upload, a
+// full temp disk) into a restore error that carries the reason, so the user
+// sees it instead of the generic "check the panel log" message.
+func restoreError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var domainErr *model.DomainError
+	if errors.As(err, &domainErr) {
+		return err
+	}
+	return model.NewDomainError("DB_RESTORE_FAILED", "restore failed: "+err.Error(), err)
 }
 
 // restorePrivilegeHint appends actionable guidance for the most common
@@ -242,7 +289,7 @@ func stageCheckedDump(engine string, in io.Reader) (*os.File, func(), error) {
 	}
 	tmp, err := os.CreateTemp("", "jenderal-restore-*.sql")
 	if err != nil {
-		return nil, nil, fmt.Errorf("stage dump: %w", err)
+		return nil, nil, fmt.Errorf("stage dump in the temp directory: %w", err)
 	}
 	cleanup := func() {
 		tmp.Close()
@@ -250,7 +297,11 @@ func stageCheckedDump(engine string, in io.Reader) (*os.File, func(), error) {
 	}
 	if _, err := io.Copy(tmp, checked); err != nil {
 		cleanup()
-		return nil, nil, err
+		var domainErr *model.DomainError
+		if errors.As(err, &domainErr) {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("read the dump (is the file complete?) or write it to %s: %w", os.TempDir(), err)
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		cleanup()

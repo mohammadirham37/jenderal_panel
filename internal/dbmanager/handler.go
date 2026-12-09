@@ -668,7 +668,7 @@ func (h *Handler) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 				"RESTORE_FILE_TOO_LARGE", "restore file exceeds the "+limitLabel+" limit")
 			return
 		}
-		httputil.JSONError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid multipart form")
+		httputil.JSONError(w, http.StatusBadRequest, "VALIDATION_ERROR", "could not read the uploaded file: "+err.Error())
 		return
 	}
 	file, header, err := r.FormFile("file")
@@ -894,7 +894,7 @@ func (h *Handler) ManageRestore(w http.ResponseWriter, r *http.Request) {
 				"RESTORE_FILE_TOO_LARGE", "restore file exceeds the "+limitLabel+" limit")
 			return
 		}
-		httputil.JSONError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid multipart form")
+		httputil.JSONError(w, http.StatusBadRequest, "VALIDATION_ERROR", "could not read the uploaded file: "+err.Error())
 		return
 	}
 	file, header, err := r.FormFile("file")

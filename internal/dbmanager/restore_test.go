@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/executor"
+	"github.com/mohammadirham37/jenderal_panel/internal/model"
 )
 
 func TestIsGzip(t *testing.T) {
@@ -341,5 +343,82 @@ func TestRestoreRejectsDumpsWithClientCommands(t *testing.T) {
 
 	if err := svc.RestoreDatabase(ctx, "db-x", strings.NewReader("INSERT INTO t VALUES (1);\n")); err != nil {
 		t.Errorf("plain SQL dump rejected: %v", err)
+	}
+}
+
+func restoreMock(run func(ctx context.Context, stdin io.Reader, stderrW io.Writer) (int, error)) *executor.MockExecutor {
+	return &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoWithInputStreamFunc: func(ctx context.Context, stdin io.Reader, stderrW io.Writer, name string, args ...string) (int, error) {
+			return run(ctx, stdin, stderrW)
+		},
+	}
+}
+
+// A dump of hundreds of MB takes minutes; the executor's 30-second default
+// deadline killed the restore half-way.
+func TestRestoreDatabaseGivesTheRestoreALongDeadline(t *testing.T) {
+	var deadline time.Time
+	var hasDeadline bool
+	svc := newTestService(t, restoreMock(func(ctx context.Context, stdin io.Reader, stderrW io.Writer) (int, error) {
+		deadline, hasDeadline = ctx.Deadline()
+		_, _ = io.Copy(io.Discard, stdin)
+		return 0, nil
+	}))
+	mdb, err := svc.CreateDatabase(context.Background(), "bigrestore", "postgresql", "utf8", "admin-user")
+	if err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+	if err := svc.RestoreDatabase(context.Background(), mdb.ID, strings.NewReader("SELECT 1;\n")); err != nil {
+		t.Fatalf("RestoreDatabase: %v", err)
+	}
+	if !hasDeadline || time.Until(deadline) < time.Hour {
+		t.Errorf("restore deadline = %v (set %v), want at least an hour", deadline, hasDeadline)
+	}
+}
+
+// Failures outside the engine (truncated gzip, full temp disk) must reach
+// the user with their reason instead of the generic "check the panel log".
+func TestRestoreDatabaseSurfacesStagingErrors(t *testing.T) {
+	svc := newTestService(t, restoreMock(func(ctx context.Context, stdin io.Reader, stderrW io.Writer) (int, error) {
+		return 0, nil
+	}))
+	mdb, err := svc.CreateDatabase(context.Background(), "brokengz", "postgresql", "utf8", "admin-user")
+	if err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte(strings.Repeat("INSERT INTO t VALUES (1);\n", 5000)))
+	zw.Close()
+	truncated := gz.Bytes()[:gz.Len()/2]
+
+	err = svc.RestoreDatabase(context.Background(), mdb.ID, bytes.NewReader(truncated))
+	var de *model.DomainError
+	if !errors.As(err, &de) {
+		t.Fatalf("want a domain error with the reason, got %v", err)
+	}
+	if !strings.Contains(de.Message, "unexpected EOF") {
+		t.Errorf("message must carry the cause, got %q", de.Message)
+	}
+}
+
+func TestRestoreDatabaseExplainsAKilledRestore(t *testing.T) {
+	svc := newTestService(t, restoreMock(func(ctx context.Context, stdin io.Reader, stderrW io.Writer) (int, error) {
+		return -1, nil
+	}))
+	mdb, err := svc.CreateDatabase(context.Background(), "killed", "postgresql", "utf8", "admin-user")
+	if err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+	err = svc.RestoreDatabase(context.Background(), mdb.ID, strings.NewReader("SELECT 1;\n"))
+	var de *model.DomainError
+	if !errors.As(err, &de) || !strings.Contains(de.Message, "interrupted") {
+		t.Errorf("a killed restore must say so, got %v", err)
 	}
 }

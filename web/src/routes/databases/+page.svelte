@@ -228,8 +228,8 @@ import { toast } from '#lib/stores/toast.js';
 			restoreStatus = { id: pending.id, message: translate($language, 'db.restored_from').replace('{name}', pending.fileName), error: false };
 			setTimeout(() => { if (restoreStatus?.id === pending.id) restoreStatus = null; }, 4000);
 		} catch (err) {
+			// Restore errors carry the engine's reason; keep them until dismissed.
 			restoreStatus = { id: pending.id, message: err instanceof Error ? err.message : translate($language, 'db.restore_failed'), error: true };
-			setTimeout(() => { if (restoreStatus?.id === pending.id) restoreStatus = null; }, 6000);
 		} finally {
 			restorePending = null;
 			restoreBusy = false;
@@ -1021,7 +1021,14 @@ import { toast } from '#lib/stores/toast.js';
 							</div>
 							{#each [exportStatus, restoreStatus] as status}
 								{#if status?.id === db.id}
-									<p class="mt-1.5 pl-12 text-[11px] {status.error ? 'text-red-400' : 'text-green-400'}">{status.message}</p>
+									{#if status.error && status === restoreStatus}
+										<div class="mt-1.5 ml-12 flex items-start gap-2 rounded-lg border border-red-700/60 bg-red-900/20 p-2">
+											<pre class="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11px] text-red-300">{status.message}</pre>
+											<button type="button" onclick={() => (restoreStatus = null)} aria-label={translate($language, 'common.dismiss')} class="cursor-pointer rounded px-1.5 text-xs text-red-300 hover:bg-red-900/40">✕</button>
+										</div>
+									{:else}
+										<p class="mt-1.5 pl-12 text-[11px] {status.error ? 'text-red-400' : 'text-green-400'}">{status.message}</p>
+									{/if}
 								{/if}
 							{/each}
 						</li>
