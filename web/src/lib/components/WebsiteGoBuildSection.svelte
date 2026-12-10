@@ -4,6 +4,8 @@
 	import { toast } from '#lib/stores/toast.js';
 	import { language, translate } from '#lib/stores/language.js';
 	import TaskProgress from '#lib/components/TaskProgress.svelte';
+	import BuildConfirmModal from '#lib/components/BuildConfirmModal.svelte';
+	import GoSiteGuide from '#lib/components/GoSiteGuide.svelte';
 	import { formatBytes } from '#lib/server-info.js';
 
 	// Build & restart controls for Go sites on the Deployment tab: the
@@ -36,6 +38,8 @@
 	let toggling = $state(false);
 	let building = $state(false);
 	let taskId = $state('');
+	// Build & Restart replaces the running app; it waits for confirmation.
+	let confirmBuild = $state(false);
 	let clearingCache = $state(false);
 	// Which clear the user is confirming: compiled packages only, or
 	// everything including downloaded modules.
@@ -114,6 +118,7 @@
 
 	async function buildAndRestart() {
 		if (busy || dirty) return;
+		confirmBuild = false;
 		building = true;
 		try {
 			const res = await api.post<{ task_id: string }>(appAPI('build'), {});
@@ -160,6 +165,9 @@
 	const inputClass =
 		'w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 font-mono text-sm text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60';
 </script>
+
+<div class="space-y-4">
+<GoSiteGuide variant="deployment" binary={isBinary} />
 
 <section class="rounded-lg border border-gray-700 bg-gray-800 p-5">
 	<div class="flex flex-wrap items-start justify-between gap-3">
@@ -247,7 +255,7 @@
 					{:else}
 						<button
 							type="button"
-							onclick={buildAndRestart}
+							onclick={() => (confirmBuild = true)}
 							disabled={busy}
 							class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-700 disabled:opacity-50"
 						>
@@ -315,3 +323,14 @@
 		</div>
 	{/if}
 </section>
+</div>
+
+{#if confirmBuild}
+	<BuildConfirmModal
+		buildCommand={status?.build_command ?? ''}
+		restartOnly={isBinary}
+		busy={building}
+		onconfirm={buildAndRestart}
+		oncancel={() => (confirmBuild = false)}
+	/>
+{/if}

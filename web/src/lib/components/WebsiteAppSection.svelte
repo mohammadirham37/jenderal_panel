@@ -4,6 +4,8 @@
 	import { toast } from '#lib/stores/toast.js';
 	import { language, translate } from '#lib/stores/language.js';
 	import TaskProgress from '#lib/components/TaskProgress.svelte';
+	import BuildConfirmModal from '#lib/components/BuildConfirmModal.svelte';
+	import GoSiteGuide from '#lib/components/GoSiteGuide.svelte';
 
 	interface AppStatus {
 		runtime: string;
@@ -35,6 +37,8 @@
 	let buildTaskId = $state('');
 	let actionMsg = $state('');
 	let actionError = $state('');
+	// Build & restart replaces the running app; it waits for confirmation.
+	let confirmBuild = $state(false);
 
 	let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -110,6 +114,7 @@
 
 	async function runBuild() {
 		if (busyAction) return;
+		confirmBuild = false;
 		busyAction = 'build';
 		actionMsg = '';
 		actionError = '';
@@ -162,6 +167,10 @@
 		</button>
 	</div>
 
+	{#if isGoRuntime}
+		<GoSiteGuide variant="app" binary={effRuntime === 'go-binary'} />
+	{/if}
+
 	{#if actionError}
 		<div class="rounded-lg border border-red-700 bg-red-900/30 px-4 py-2.5 text-sm text-red-300">{actionError}</div>
 	{/if}
@@ -200,7 +209,7 @@
 						class="cursor-pointer rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-green-700 disabled:opacity-50">{translate($language, 'wsapp.start')}</button>
 				{/if}
 				{#if status.build_command}
-					<button type="button" onclick={runBuild} disabled={busyAction !== ''}
+					<button type="button" onclick={() => (confirmBuild = true)} disabled={busyAction !== ''}
 						class="cursor-pointer rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:bg-gray-600 disabled:opacity-50">{translate($language, 'wsapp.buildRestart')}</button>
 				{/if}
 			</div>
@@ -249,3 +258,13 @@
 		</div>
 	{/if}
 </div>
+
+{#if confirmBuild}
+	<BuildConfirmModal
+		{domain}
+		buildCommand={status?.build_command ?? ''}
+		busy={busyAction === 'build'}
+		onconfirm={runBuild}
+		oncancel={() => (confirmBuild = false)}
+	/>
+{/if}
