@@ -481,6 +481,17 @@ func (s *Service) appWorkDir(ctx context.Context, w model.Website) string {
 	return appWorkDirFor(ctx, s.exec, w)
 }
 
+// removeAppUnit stops, disables and deletes the site's app unit. Errors are
+// ignored: the unit may never have existed (static/PHP sites).
+func removeAppUnit(ctx context.Context, exec executor.CommandExecutor, websiteID string) {
+	unit := appUnitName(websiteID)
+	_, _ = exec.RunSudo(ctx, "systemctl", "stop", unit)
+	_, _ = exec.RunSudo(ctx, "systemctl", "disable", unit)
+	_, _ = exec.RunSudo(ctx, "rm", "-f", "/etc/systemd/system/"+unit)
+	_, _ = exec.RunSudo(ctx, "systemctl", "daemon-reload")
+	_, _ = exec.RunSudo(ctx, "systemctl", "reset-failed", unit)
+}
+
 // writeAppUnitFiles renders the app unit and installs it enabled but not
 // started — starting is the deploy hook's job once a binary exists.
 func writeAppUnitFiles(ctx context.Context, exec executor.CommandExecutor, w model.Website) error {

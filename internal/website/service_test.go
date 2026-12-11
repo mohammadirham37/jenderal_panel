@@ -1420,3 +1420,84 @@ func TestUpdatePHPVersionRestoresRowWhenVhostFails(t *testing.T) {
 		}
 	}
 }
+
+// An app site (Go/Node/Python) runs as a systemd unit that restarts its
+// process: Delete must stop and remove the unit before killing the user's
+// processes, and drop the user's crontab so a re-created domain does not
+// inherit old jobs.
+func TestDeleteRemovesAppUnitAndCrontab(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	insertTestWebsite(t, db, "ws-delete-go", "delete-go.example.com", "go", "", "active")
+
+	var calls []string
+	mock := &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+			return &executor.Result{ExitCode: 0}, nil
+		},
+	}
+	if err := NewService(db, mock, nil).Delete(context.Background(), "ws-delete-go"); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+
+	unit := appUnitName("ws-delete-go")
+	index := func(want string) int {
+		for i, c := range calls {
+			if c == want {
+				return i
+			}
+		}
+		return -1
+	}
+	stop := index("systemctl stop " + unit)
+	removed := index("rm -f /etc/systemd/system/" + unit)
+	kill := index("pkill -TERM -u web_delete_go_example_com")
+	crontab := index("crontab -r -u web_delete_go_example_com")
+	if stop < 0 || removed < 0 || crontab < 0 {
+		t.Fatalf("app unit / crontab not removed; calls:\n%s", strings.Join(calls, "\n"))
+	}
+	if kill < 0 || stop > kill {
+		t.Errorf("the unit must be stopped before the user's processes are killed")
+	}
+}
+
+// Deleting one PHP site must not restart PHP-FPM for every other site on
+// the same version; a graceful reload drops only the removed pool.
+func TestDeleteReloadsPHPFPMInsteadOfRestarting(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	insertTestWebsite(t, db, "ws-delete-php", "delete-php.example.com", "php", "8.3", "active")
+
+	var calls []string
+	mock := &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+			return &executor.Result{ExitCode: 0}, nil
+		},
+	}
+	if err := NewService(db, mock, nil).Delete(context.Background(), "ws-delete-php"); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	joined := strings.Join(calls, "\n")
+	if strings.Contains(joined, "systemctl restart php8.3-fpm") {
+		t.Error("Delete restarted PHP-FPM for all sites")
+	}
+	if !strings.Contains(joined, "systemctl reload php8.3-fpm") {
+		t.Errorf("Delete must reload PHP-FPM; calls:\n%s", joined)
+	}
+	for _, c := range calls {
+		if strings.HasPrefix(c, "pkill") && !strings.HasSuffix(c, "-u web_delete_php_example_com") {
+			t.Errorf("pkill must target only the site's user, got %q", c)
+		}
+		if strings.HasPrefix(c, "rm -rf /home") && c != "rm -rf /home/web_delete_php_example_com" {
+			t.Errorf("unexpected home removal %q", c)
+		}
+	}
+}

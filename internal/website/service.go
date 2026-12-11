@@ -899,16 +899,18 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		}
 	}
 
-	// Remove FPM pool config and bounce FPM right away so the pool's
-	// workers exit before the user is deleted: userdel refuses to run
-	// while the user still owns processes.
+	// Remove FPM pool config and reload FPM so the pool's workers exit
+	// before the user is deleted (userdel refuses while the user still owns
+	// processes). A reload is graceful: the other sites on the same PHP
+	// version finish their requests instead of being cut off by a restart.
+	// Workers that linger are killed by the per-user pkill below.
 	if w.PHPVersion != "" {
 		poolPath := filepath.Join("/etc/php", w.PHPVersion, "fpm/pool.d", w.Domain+".conf")
 		if err := s.runSudoOK(ctx, "rm", "-f", poolPath); err != nil {
 			return fmt.Errorf("delete website PHP-FPM config: %w", err)
 		}
-		if err := s.runSudoOK(ctx, "systemctl", "restart", "php"+w.PHPVersion+"-fpm"); err != nil {
-			return fmt.Errorf("restart PHP-FPM after removing pool: %w", err)
+		if err := s.runSudoOK(ctx, "systemctl", "reload", "php"+w.PHPVersion+"-fpm"); err != nil {
+			return fmt.Errorf("reload PHP-FPM after removing pool: %w", err)
 		}
 	}
 
@@ -921,6 +923,16 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 			return fmt.Errorf("delete website Octane config: %w", err)
 		}
 	}
+
+	// App sites (Go/Node/Python/...) run as a systemd unit with automatic
+	// restarts: remove it first, or systemd restarts the process right after
+	// the pkill below and userdel fails. Harmless for sites without a unit.
+	removeAppUnit(ctx, s.exec, w.ID)
+
+	// The user's crontab lives in /var/spool/cron, which userdel keeps: a
+	// re-created domain (same user name) would otherwise inherit old jobs.
+	_, _ = s.exec.RunSudo(ctx, "crontab", "-r", "-u", w.WebUser)
+	_, _ = s.exec.RunSudo(ctx, "rm", "-f", filepath.Join("/var/mail", w.WebUser))
 
 	// userdel refuses while the user still owns processes (lingering FPM
 	// workers, cron jobs, terminal or SSH sessions): terminate them
