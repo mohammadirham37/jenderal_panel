@@ -78,6 +78,11 @@ func setupTestDB(t *testing.T) *sql.DB {
 		type       TEXT NOT NULL DEFAULT 'alias',
 		created_at TEXT NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS website_nginx_custom (
+		website_id TEXT PRIMARY KEY REFERENCES websites(id) ON DELETE CASCADE,
+		content    TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS website_fpm_pools (
 		website_id           TEXT PRIMARY KEY REFERENCES websites(id) ON DELETE CASCADE,
 		pm                   TEXT NOT NULL DEFAULT 'dynamic',

@@ -55,6 +55,9 @@ type VhostData struct {
 	IPv6              bool
 	RedirectDomains   []string
 	SecurityInclude   string
+	// CustomInclude is the glob include of the owner's validated custom
+	// rules (customrules.go); empty renders nothing.
+	CustomInclude string
 	// OctanePort is the loopback port of the site's Octane worker; it is
 	// required by the laravel-octane proxy profile.
 	OctanePort int
@@ -266,6 +269,7 @@ const profileHTTPTemplate = `{{ .Directives.Header }}{{ if .ApplicationDomains }
     access_log {{ .LogDir }}/access.log;
     error_log {{ .LogDir }}/error.log;
     {{ if .SecurityInclude }}include {{ .SecurityInclude }};{{ end }}
+    {{ if .CustomInclude }}include {{ .CustomInclude }};{{ end }}
 {{ .Directives.Server }}
     location ^~ /.well-known/acme-challenge/ {
         root {{ .ACMEChallengeRoot }};
@@ -306,6 +310,7 @@ const profileTLSTemplate = `{{ .Directives.Header }}server {
     access_log {{ .LogDir }}/access.log;
     error_log {{ .LogDir }}/error.log;
     {{ if .SecurityInclude }}include {{ .SecurityInclude }};{{ end }}
+    {{ if .CustomInclude }}include {{ .CustomInclude }};{{ end }}
 
     ssl_certificate {{ .CertificatePath }};
     ssl_certificate_key {{ .PrivateKeyPath }};

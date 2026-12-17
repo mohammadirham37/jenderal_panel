@@ -845,6 +845,36 @@ func (h *Handler) ChangeDomain(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, result)
 }
 
+// GetCustomRules handles GET /api/websites/{id}/nginx-custom.
+func (h *Handler) GetCustomRules(w http.ResponseWriter, r *http.Request) {
+	view, err := h.svc.GetCustomRules(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, view)
+}
+
+// SaveCustomRules handles PUT /api/websites/{id}/nginx-custom: the owner's
+// validated nginx rules for their own server blocks.
+func (h *Handler) SaveCustomRules(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := httputil.DecodeJSON(r, &body); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	view, err := h.svc.SaveCustomRules(r.Context(), id, body.Content)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.logAction(r, "save_custom_nginx_rules", id, "saved custom nginx rules")
+	httputil.JSON(w, http.StatusOK, view)
+}
+
 // AddDomain handles POST /api/websites/{id}/domains.
 func (h *Handler) AddDomain(w http.ResponseWriter, r *http.Request) {
 	websiteID := chi.URLParam(r, "id")

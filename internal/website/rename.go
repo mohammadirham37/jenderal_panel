@@ -289,6 +289,12 @@ func (s *Service) installRenamedConfig(ctx context.Context, w model.Website, old
 		}
 	}
 
+	// Custom rules may point fastcgi_pass at the pool socket, which is
+	// named after the domain.
+	if err := s.renameCustomRulesSocket(ctx, w, oldDomain); err != nil {
+		return err
+	}
+
 	content, err := s.renderVhostFor(ctx, w)
 	if err != nil {
 		return err
@@ -357,4 +363,35 @@ func websiteUserKnown(webUser, domain, userDomain string) bool {
 		return true
 	}
 	return userDomain != "" && knownWebUser(webUser, userDomain)
+}
+
+// renameCustomRulesSocket rewrites the old pool socket in the site's custom
+// rules to the new domain's socket.
+func (s *Service) renameCustomRulesSocket(ctx context.Context, w model.Website, oldDomain string) error {
+	if w.PHPVersion == "" {
+		return nil
+	}
+	var content string
+	err := s.db.QueryRowContext(ctx, `SELECT content FROM website_nginx_custom WHERE website_id = ?`, w.ID).Scan(&content)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read custom rules: %w", err)
+	}
+	oldSock := "unix:/run/php/php" + w.PHPVersion + "-fpm-" + oldDomain + ".sock"
+	if !strings.Contains(content, oldSock) {
+		return nil
+	}
+	updated, err := NormalizeCustomRules(strings.ReplaceAll(content, oldSock, "unix:"+customRuleScopeFor(w).FastCGISocket), customRuleScopeFor(w))
+	if err != nil {
+		return err
+	}
+	if err := s.installPoolFile(ctx, CustomRulesPath(w.ID), updated); err != nil {
+		return fmt.Errorf("update custom rules: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE website_nginx_custom SET content = ? WHERE website_id = ?`, updated, w.ID); err != nil {
+		return fmt.Errorf("update custom rules: %w", err)
+	}
+	return nil
 }

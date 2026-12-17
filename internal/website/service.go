@@ -902,6 +902,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		filepath.Join("/etc/nginx/sites-enabled", w.Domain+".suspended"),
 		confPath + ".suspended",
 		wpHardeningPath(w.Domain),
+		CustomRulesPath(w.ID),
 	} {
 		if err := s.runSudoOK(ctx, "rm", "-f", path); err != nil {
 			return fmt.Errorf("delete website nginx config: %w", err)
@@ -1614,6 +1615,7 @@ func (s *Service) renderVhostFor(ctx context.Context, w model.Website) (string, 
 		RedirectDomains:   redirectDomains,
 		ForceHTTPS:        w.ForceHTTPS,
 		SecurityInclude:   "/etc/nginx/jenderal/security/sites/" + w.ID + ".conf",
+		CustomInclude:     CustomRulesInclude(w.ID),
 		OctanePort:        w.OctanePort,
 		AppPort:           w.AppPort,
 		ProxyScheme:       w.ProxyScheme,

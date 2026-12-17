@@ -452,6 +452,12 @@ func NewRouter(deps Dependencies) http.Handler {
 			// template, proxy, and HTTPS settings below.
 			r.With(auth.RequireRole(deps.RBAC, "admin")).
 				Put("/websites/{id}/config", websiteHandler.SaveConfig)
+			// Owners edit their site's nginx through validated custom rules
+			// (allowlisted directives, paths confined to the site).
+			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
+				Get("/websites/{id}/nginx-custom", websiteHandler.GetCustomRules)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Put("/websites/{id}/nginx-custom", websiteHandler.SaveCustomRules)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/nginx-profile", websiteHandler.SetNginxProfile)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).

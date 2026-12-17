@@ -64,6 +64,7 @@ func (s *Service) vhostBase(ctx context.Context, site siteRecord) websiteconfig.
 		IPv6:            s.ipv6Available(),
 		ForceHTTPS:      site.ForceHTTPS,
 		SecurityInclude: securityInclude,
+		CustomInclude:   websiteconfig.CustomRulesInclude(site.WebsiteID),
 		OctanePort:      site.OctanePort,
 		AppPort:         site.AppPort,
 		ProxyScheme:     site.ProxyScheme,

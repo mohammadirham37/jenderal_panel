@@ -14,9 +14,9 @@ import (
 	"github.com/mohammadirham37/jenderal_panel/internal/executor"
 	"github.com/mohammadirham37/jenderal_panel/internal/landing"
 	"github.com/mohammadirham37/jenderal_panel/internal/model"
-	"github.com/mohammadirham37/jenderal_panel/internal/phpcli"
 	nginxconfig "github.com/mohammadirham37/jenderal_panel/internal/nginx"
 	"github.com/mohammadirham37/jenderal_panel/internal/noderuntime"
+	"github.com/mohammadirham37/jenderal_panel/internal/phpcli"
 	"github.com/mohammadirham37/jenderal_panel/internal/siteops"
 	"github.com/oklog/ulid/v2"
 )
@@ -336,6 +336,7 @@ func (p *Provisioner) provision(ctx context.Context, websiteID string) {
 		Profile:           profile,
 		IPv6:              p.ipv6Available(),
 		SecurityInclude:   "/etc/nginx/jenderal/security/sites/" + w.ID + ".conf",
+		CustomInclude:     CustomRulesInclude(w.ID),
 		OctanePort:        w.OctanePort,
 		AppPort:           w.AppPort,
 		ProxyScheme:       w.ProxyScheme,

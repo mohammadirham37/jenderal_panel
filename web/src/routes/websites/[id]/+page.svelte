@@ -25,6 +25,7 @@
 	import { nodeRuntimeState } from '#lib/node-runtimes.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import WebsiteChangeDomainModal from '#lib/components/WebsiteChangeDomainModal.svelte';
+	import WebsiteNginxCustomRules from '#lib/components/WebsiteNginxCustomRules.svelte';
 import { toast } from '#lib/stores/toast.js';
 
 	// ─── Interfaces ───────────────────────────────────────────────────
@@ -3094,6 +3095,9 @@ ab -n 2000 -c 50 https://{website?.domain ?? 'domain-anda.com'}/</pre>
 						</div>
 					</div>
 					{/if}
+
+					<!-- Owner-editable, validated custom rules -->
+					<WebsiteNginxCustomRules websiteID={website.id} canEdit={canUpdateWebsite} onsaved={loadConfig} />
 
 					<!-- Manual editor -->
 					<div class="rounded-lg border border-gray-700 bg-gray-800 p-5">
