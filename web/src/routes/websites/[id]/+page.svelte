@@ -24,6 +24,7 @@
 	import { appTypeUsesPHP, formatBytes } from '#lib/website-list.js';
 	import { nodeRuntimeState } from '#lib/node-runtimes.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import WebsiteChangeDomainModal from '#lib/components/WebsiteChangeDomainModal.svelte';
 import { toast } from '#lib/stores/toast.js';
 
 	// ─── Interfaces ───────────────────────────────────────────────────
@@ -883,6 +884,7 @@ import { toast } from '#lib/stores/toast.js';
 	// ─── Domains ──────────────────────────────────────────────────────
 
 	let addDomainName = $state('');
+	let showChangeDomain = $state(false);
 	let addDomainType = $state('alias');
 	let addingDomain = $state(false);
 
@@ -3176,6 +3178,15 @@ ab -n 2000 -c 50 https://{website?.domain ?? 'domain-anda.com'}/</pre>
 											{domain.type}
 										</span>
 									</div>
+										{#if domain.type === 'primary' && canUpdateWebsite && website.status === 'active'}
+											<button
+												type="button"
+												onclick={() => (showChangeDomain = true)}
+												class="px-2.5 py-1 bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs rounded transition-colors cursor-pointer"
+											>
+												{translate($language, 'wdom.button')}
+											</button>
+										{/if}
 										{#if domain.type !== 'primary'}
 											<button
 												onclick={() => removeDomain(domain.id)}
@@ -3227,6 +3238,16 @@ ab -n 2000 -c 50 https://{website?.domain ?? 'domain-anda.com'}/</pre>
 		</div>
 	{/if}
 </div>
+
+{#if showChangeDomain && website}
+	<WebsiteChangeDomainModal
+		websiteID={website.id}
+		currentDomain={website.domain}
+		sslEnabled={website.ssl_enabled}
+		onclose={() => (showChangeDomain = false)}
+		onchanged={async () => { showChangeDomain = false; await loadWebsite(); }}
+	/>
+{/if}
 
 <!-- Command confirmation modal -->
 {#if pendingCommand}

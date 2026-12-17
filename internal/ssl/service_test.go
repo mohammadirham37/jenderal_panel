@@ -44,6 +44,7 @@ func setupTestDB(t *testing.T) *sql.DB {
 		ssl_enabled   INTEGER NOT NULL DEFAULT 0,
 		force_https   INTEGER NOT NULL DEFAULT 1,
 		hsts_enabled  INTEGER NOT NULL DEFAULT 0,
+		user_domain   TEXT NOT NULL DEFAULT '',
 		proxy_scheme TEXT NOT NULL DEFAULT '',
 		proxy_host TEXT NOT NULL DEFAULT '',
 		proxy_port INTEGER NOT NULL DEFAULT 0,

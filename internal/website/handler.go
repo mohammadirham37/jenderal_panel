@@ -820,6 +820,31 @@ func (h *Handler) SetForceHTTPS(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ChangeDomain handles PUT /api/websites/{id}/domain: replaces the primary
+// domain (the old one is removed completely).
+func (h *Handler) ChangeDomain(w http.ResponseWriter, r *http.Request) {
+	websiteID := chi.URLParam(r, "id")
+	var body struct {
+		Domain string `json:"domain"`
+	}
+	if err := httputil.DecodeJSON(r, &body); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	before, err := h.svc.Get(r.Context(), websiteID)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	result, err := h.svc.ChangeDomain(r.Context(), websiteID, body.Domain)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.logAction(r, "change_domain", websiteID, "changed domain from "+before.Domain+" to "+result.Website.Domain)
+	httputil.JSON(w, http.StatusOK, result)
+}
+
 // AddDomain handles POST /api/websites/{id}/domains.
 func (h *Handler) AddDomain(w http.ResponseWriter, r *http.Request) {
 	websiteID := chi.URLParam(r, "id")

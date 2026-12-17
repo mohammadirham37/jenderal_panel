@@ -106,6 +106,7 @@ type Service struct {
 	mutations     *siteops.Coordinator
 	tasks         *taskrunner.Runner
 	tlsRegen      tlsVhostRegenerator
+	domainSSL     domainSSL
 }
 
 // NewService creates a new website management service.
@@ -352,6 +353,14 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (model.Website,
 		UpdatedAt:        now,
 	}
 
+	// A site whose primary domain was changed keeps the system user derived
+	// from its original domain; re-using that domain would collide with it.
+	var userOwner string
+	if err := s.db.QueryRowContext(ctx, `SELECT domain FROM websites WHERE web_user = ?`, w.WebUser).Scan(&userOwner); err == nil && userOwner != w.Domain {
+		return model.Website{}, model.NewValidationError("the system user " + w.WebUser + " for " + w.Domain +
+			" is still used by the website " + userOwner + " (its domain was changed from " + w.Domain + ")")
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.Website{}, fmt.Errorf("begin tx: %w", err)
@@ -412,7 +421,7 @@ func (s *Service) Get(ctx context.Context, id string) (model.Website, error) {
 		`SELECT id, domain, app_type, php_version, node_version, document_root, web_user,
 		        status, error_message, ssl_enabled, force_https, framework, framework_version, frontend_stack,
 		        inertia_adapter, project_variant, setup_mode, provision_stage, provision_log,
-		        nginx_profile, git_repo, git_branch, deploy_webhook_secret, app_runtime, app_port, app_start_command, app_build_command, octane_enabled, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, created_by, created_at, updated_at
+		        nginx_profile, git_repo, git_branch, deploy_webhook_secret, app_runtime, app_port, app_start_command, app_build_command, octane_enabled, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, created_by, created_at, updated_at, user_domain
 		 FROM websites WHERE id = ?`, id)
 
 	w, err := scanWebsite(row)
@@ -565,7 +574,7 @@ func (s *Service) GetByWebUser(ctx context.Context, webUser string) (model.Websi
 		`SELECT id, domain, app_type, php_version, node_version, document_root, web_user,
 		        status, error_message, ssl_enabled, force_https, framework, framework_version, frontend_stack,
 		        inertia_adapter, project_variant, setup_mode, provision_stage, provision_log,
-		        nginx_profile, git_repo, git_branch, deploy_webhook_secret, app_runtime, app_port, app_start_command, app_build_command, octane_enabled, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, created_by, created_at, updated_at
+		        nginx_profile, git_repo, git_branch, deploy_webhook_secret, app_runtime, app_port, app_start_command, app_build_command, octane_enabled, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, created_by, created_at, updated_at, user_domain
 		 FROM websites WHERE web_user = ?`, webUser)
 
 	w, err := scanWebsite(row)
@@ -593,7 +602,7 @@ func (s *Service) listWhere(ctx context.Context, where string, args []any) ([]mo
 		`SELECT id, domain, app_type, php_version, node_version, document_root, web_user,
 		        status, error_message, ssl_enabled, force_https, framework, framework_version, frontend_stack,
 		        inertia_adapter, project_variant, setup_mode, provision_stage, provision_log,
-		        nginx_profile, git_repo, git_branch, deploy_webhook_secret, app_runtime, app_port, app_start_command, app_build_command, octane_enabled, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, created_by, created_at, updated_at
+		        nginx_profile, git_repo, git_branch, deploy_webhook_secret, app_runtime, app_port, app_start_command, app_build_command, octane_enabled, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, created_by, created_at, updated_at, user_domain
 		 FROM websites`+where+` ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list websites: %w", err)
@@ -855,7 +864,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if !safeDomainComponent(w.Domain) {
 		return fmt.Errorf("delete website: unsafe stored domain %q", w.Domain)
 	}
-	if !webUserRegex.MatchString(w.WebUser) || filepath.Base(w.WebUser) != w.WebUser || !knownWebUser(w.WebUser, w.Domain) {
+	if !webUserRegex.MatchString(w.WebUser) || filepath.Base(w.WebUser) != w.WebUser || !websiteUserKnown(w.WebUser, w.Domain, w.UserDomain) {
 		return fmt.Errorf("delete website: unsafe stored web user %q", w.WebUser)
 	}
 	if w.PHPVersion != "" && !phpVersionRegex.MatchString(w.PHPVersion) {
@@ -1572,21 +1581,14 @@ func (s *Service) getOctaneLogs(ctx context.Context, w model.Website, lines int)
 }
 
 // regenerateConfig rebuilds the nginx vhost config and reloads nginx.
-func (s *Service) regenerateConfig(ctx context.Context, w model.Website, _ string) error {
-	// Build aliases from all non-primary domains.
-	var aliases []string
-	for _, d := range w.Domains {
-		if d.Type != "primary" {
-			aliases = append(aliases, d.Name)
-		}
-	}
-
-	// Re-fetch domains to include any newly added ones.
+// renderVhostFor renders the site's HTTP vhost from its current settings
+// and domains.
+func (s *Service) renderVhostFor(ctx context.Context, w model.Website) (string, error) {
 	domains, err := s.getDomains(ctx, w.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	aliases = nil
+	var aliases []string
 	for _, d := range domains {
 		if d.Type != "primary" {
 			aliases = append(aliases, d.Name)
@@ -1596,7 +1598,7 @@ func (s *Service) regenerateConfig(ctx context.Context, w model.Website, _ strin
 	logDir := "/home/" + w.WebUser + "/logs"
 	redirectDomains, err := s.activeSSLDomains(ctx, w.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	vhostData := VhostData{
@@ -1621,7 +1623,15 @@ func (s *Service) regenerateConfig(ctx context.Context, w model.Website, _ strin
 
 	content, err := RenderVhost(vhostData)
 	if err != nil {
-		return fmt.Errorf("render vhost: %w", err)
+		return "", fmt.Errorf("render vhost: %w", err)
+	}
+	return content, nil
+}
+
+func (s *Service) regenerateConfig(ctx context.Context, w model.Website, _ string) error {
+	content, err := s.renderVhostFor(ctx, w)
+	if err != nil {
+		return err
 	}
 
 	confPath := "/etc/nginx/sites-available/" + w.Domain
@@ -1872,7 +1882,7 @@ func scanWebsite(row *sql.Row) (model.Website, error) {
 		&w.NodeVersion, &w.DocumentRoot, &w.WebUser, &w.Status, &errorMessage,
 		&sslEnabled, &forceHTTPS, &framework, &frameworkVersion, &frontendStack, &inertiaAdapter,
 		&projectVariant, &setupMode, &provisionStage, &provisionLog,
-		&w.NginxProfile, &w.GitRepo, &w.GitBranch, &w.DeployWebhookToken, &w.AppRuntime, &w.AppPort, &w.AppStartCommand, &w.AppBuildCommand, &octaneEnabled, &w.OctanePort, &w.OctaneWorkers, &w.ProxyScheme, &w.ProxyHost, &w.ProxyPort, &w.CreatedBy, &createdStr, &updatedStr,
+		&w.NginxProfile, &w.GitRepo, &w.GitBranch, &w.DeployWebhookToken, &w.AppRuntime, &w.AppPort, &w.AppStartCommand, &w.AppBuildCommand, &octaneEnabled, &w.OctanePort, &w.OctaneWorkers, &w.ProxyScheme, &w.ProxyHost, &w.ProxyPort, &w.CreatedBy, &createdStr, &updatedStr, &w.UserDomain,
 	)
 	if err != nil {
 		return w, err
@@ -1902,7 +1912,7 @@ func scanWebsiteRows(rows *sql.Rows) (model.Website, error) {
 		&w.NodeVersion, &w.DocumentRoot, &w.WebUser, &w.Status, &errorMessage,
 		&sslEnabled, &forceHTTPS, &framework, &frameworkVersion, &frontendStack, &inertiaAdapter,
 		&projectVariant, &setupMode, &provisionStage, &provisionLog,
-		&w.NginxProfile, &w.GitRepo, &w.GitBranch, &w.DeployWebhookToken, &w.AppRuntime, &w.AppPort, &w.AppStartCommand, &w.AppBuildCommand, &octaneEnabled, &w.OctanePort, &w.OctaneWorkers, &w.ProxyScheme, &w.ProxyHost, &w.ProxyPort, &w.CreatedBy, &createdStr, &updatedStr,
+		&w.NginxProfile, &w.GitRepo, &w.GitBranch, &w.DeployWebhookToken, &w.AppRuntime, &w.AppPort, &w.AppStartCommand, &w.AppBuildCommand, &octaneEnabled, &w.OctanePort, &w.OctaneWorkers, &w.ProxyScheme, &w.ProxyHost, &w.ProxyPort, &w.CreatedBy, &createdStr, &updatedStr, &w.UserDomain,
 	)
 	if err != nil {
 		return w, err

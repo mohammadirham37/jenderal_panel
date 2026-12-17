@@ -581,7 +581,7 @@ func (p *Provisioner) runSystemctlOK(ctx context.Context, action, unit string) e
 // ensureServingPermissions makes the managed public directory reachable by
 // the Nginx worker without exposing directory listings from the account home.
 func (p *Provisioner) ensureServingPermissions(ctx context.Context, w websiteRow) error {
-	if !webUserRegex.MatchString(w.WebUser) || !knownWebUser(w.WebUser, w.Domain) {
+	if !webUserRegex.MatchString(w.WebUser) || !websiteUserKnown(w.WebUser, w.Domain, w.UserDomain) {
 		return fmt.Errorf("unsafe stored web user %q", w.WebUser)
 	}
 	homeDir := filepath.Join("/home", w.WebUser)
@@ -903,6 +903,7 @@ type websiteRow struct {
 	ProxyScheme      string
 	ProxyHost        string
 	ProxyPort        int
+	UserDomain       string
 }
 
 // domainRow holds the fields of a domain for provisioning.
@@ -918,11 +919,11 @@ func (p *Provisioner) loadWebsite(ctx context.Context, id string) (websiteRow, e
 	err := p.db.QueryRowContext(ctx,
 		`SELECT id, domain, app_type, app_runtime, php_version, node_version, document_root, web_user, created_by,
 		        framework, framework_version, frontend_stack, inertia_adapter, project_variant, setup_mode, provision_stage, provision_log,
-		        nginx_profile, app_port, app_start_command, app_build_command, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port
+		        nginx_profile, app_port, app_start_command, app_build_command, octane_port, octane_workers, proxy_scheme, proxy_host, proxy_port, user_domain
 		 FROM websites WHERE id = ?`, id,
 	).Scan(&w.ID, &w.Domain, &w.AppType, &w.AppRuntime, &phpVersion, &w.NodeVersion, &w.DocumentRoot, &w.WebUser, &w.CreatedBy,
 		&framework, &frameworkVersion, &frontendStack, &inertiaAdapter, &projectVariant, &setupMode, &provisionStage, &provisionLog,
-		&w.NginxProfile, &w.AppPort, &w.AppStartCommand, &w.AppBuildCommand, &w.OctanePort, &w.OctaneWorkers, &w.ProxyScheme, &w.ProxyHost, &w.ProxyPort)
+		&w.NginxProfile, &w.AppPort, &w.AppStartCommand, &w.AppBuildCommand, &w.OctanePort, &w.OctaneWorkers, &w.ProxyScheme, &w.ProxyHost, &w.ProxyPort, &w.UserDomain)
 	if err != nil {
 		return w, err
 	}

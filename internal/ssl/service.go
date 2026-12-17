@@ -399,7 +399,50 @@ func (s *Service) Delete(ctx context.Context, certID string) error {
 	}
 	unlock := s.mutations.Lock(cert.WebsiteID)
 	defer unlock()
-	cert, err = s.Get(ctx, certID)
+	return s.deleteLocked(ctx, certID)
+}
+
+// RemoveDomainCertificates deletes every certificate of the website for
+// domain (historical duplicates first, then the active one) and reports
+// whether one of them was active. The caller must hold the website's
+// siteops lock: the website service calls this while changing the primary
+// domain, and the lock is not reentrant.
+func (s *Service) RemoveDomainCertificates(ctx context.Context, websiteID, domain string) (bool, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, status FROM ssl_certificates WHERE website_id = ? AND domain = ?
+		 ORDER BY CASE WHEN status = 'active' THEN 1 ELSE 0 END, created_at`, websiteID, domain)
+	if err != nil {
+		return false, fmt.Errorf("list certificates of %s: %w", domain, err)
+	}
+	type certRef struct{ id, status string }
+	var certs []certRef
+	for rows.Next() {
+		var c certRef
+		if err := rows.Scan(&c.id, &c.status); err != nil {
+			rows.Close()
+			return false, fmt.Errorf("scan certificate: %w", err)
+		}
+		certs = append(certs, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("list certificates of %s: %w", domain, err)
+	}
+	hadActive := false
+	for _, c := range certs {
+		if c.status == "active" {
+			hadActive = true
+		}
+		if err := s.deleteLocked(ctx, c.id); err != nil {
+			return hadActive, err
+		}
+	}
+	return hadActive, nil
+}
+
+// deleteLocked is Delete for a caller that already holds the website lock.
+func (s *Service) deleteLocked(ctx context.Context, certID string) error {
+	cert, err := s.Get(ctx, certID)
 	if err != nil {
 		return err
 	}

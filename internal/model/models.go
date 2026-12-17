@@ -207,7 +207,10 @@ type Website struct {
 	ProxyPort          int    `json:"proxy_port"`
 	DeployWebhookToken string `json:"deploy_webhook_token,omitempty"`
 	CreatedBy          string `json:"created_by"`
-	OwnerEmail         string `json:"owner_email,omitempty"`
+	// UserDomain is the domain WebUser was derived from when it differs
+	// from Domain (after a primary-domain change); empty otherwise.
+	UserDomain string `json:"-"`
+	OwnerEmail string `json:"owner_email,omitempty"`
 	// BandwidthBytes is the traffic served this month (UTC), accumulated
 	// from access logs by the traffic collector. Populated on list queries.
 	BandwidthBytes int64     `json:"bandwidth_bytes"`

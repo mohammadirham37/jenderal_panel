@@ -91,7 +91,7 @@ func (p *Provisioner) StartServingReconciler(ctx context.Context) {
 // whose document root contains something nginx cannot read.
 func (p *Provisioner) ReconcileServingAccess(ctx context.Context) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT id, domain, document_root, web_user FROM websites WHERE status IN ('active', 'suspended') ORDER BY created_at ASC`)
+		`SELECT id, domain, document_root, web_user, user_domain FROM websites WHERE status IN ('active', 'suspended') ORDER BY created_at ASC`)
 	if err != nil {
 		slog.Warn("serving access reconcile: list websites", "error", err)
 		return
@@ -99,7 +99,7 @@ func (p *Provisioner) ReconcileServingAccess(ctx context.Context) {
 	var websites []websiteRow
 	for rows.Next() {
 		var w websiteRow
-		if err := rows.Scan(&w.ID, &w.Domain, &w.DocumentRoot, &w.WebUser); err != nil {
+		if err := rows.Scan(&w.ID, &w.Domain, &w.DocumentRoot, &w.WebUser, &w.UserDomain); err != nil {
 			rows.Close()
 			slog.Warn("serving access reconcile: scan website", "error", err)
 			return
@@ -150,7 +150,7 @@ func (p *Provisioner) unservablePath(ctx context.Context, w websiteRow) string {
 // public storage. Missing directories (config-only sites) are skipped so the
 // grant can run before the first deploy.
 func (p *Provisioner) grantNginxACLs(ctx context.Context, w websiteRow) error {
-	if !webUserRegex.MatchString(w.WebUser) || !knownWebUser(w.WebUser, w.Domain) {
+	if !webUserRegex.MatchString(w.WebUser) || !websiteUserKnown(w.WebUser, w.Domain, w.UserDomain) {
 		return fmt.Errorf("unsafe stored web user %q", w.WebUser)
 	}
 	homeDir := filepath.Join("/home", w.WebUser)

@@ -338,6 +338,7 @@ func cmdServe() {
 	deploySvc.SetServingAccessRestorer(provisioner)
 	deploySvc.SetDeployHook(websiteSvc)
 	websiteSvc.SetTLSVhostRegenerator(sslSvc)
+	websiteSvc.SetDomainSSL(sslSvc)
 	// Node runtime changes must rewrite the website's own app unit too.
 	nodeSvc.SetWebsiteAppRefresher(websiteSvc.RefreshNodeAppUnit)
 	panelDomainSvc := paneldomain.NewService(db, exec, auditSvc)

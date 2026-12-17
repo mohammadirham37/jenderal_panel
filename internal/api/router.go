@@ -469,6 +469,8 @@ func NewRouter(deps Dependencies) http.Handler {
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Post("/websites/{id}/logs/clear", websiteHandler.ClearLogs)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Put("/websites/{id}/domain", websiteHandler.ChangeDomain)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Post("/websites/{id}/domains", websiteHandler.AddDomain)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Delete("/websites/{id}/domains/{did}", websiteHandler.RemoveDomain)
