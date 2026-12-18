@@ -997,6 +997,27 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// suspendPageDir holds the page suspended sites serve; the suspended vhost
+// template uses it as its root.
+const (
+	suspendPageDir  = "/var/www/jenderal-suspend"
+	suspendPagePath = suspendPageDir + "/suspended.html"
+)
+
+// suspendError surfaces why a suspend or enable failed instead of the
+// generic "check the panel log" message.
+func suspendError(action string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var domainErr *model.DomainError
+	if errors.As(err, &domainErr) {
+		return err
+	}
+	message := strings.TrimPrefix(err.Error(), action+": ")
+	return model.NewDomainError("SERVICE_ERROR", action+" failed: "+message, err)
+}
+
 // writeSuspendedConfig replaces the site's enabled vhost with a placeholder
 // that serves 503 + the suspension page, keeping each certified domain on
 // its own certificate. The original symlink was moved aside by
@@ -1004,7 +1025,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 func (s *Service) writeSuspendedConfig(ctx context.Context, w model.Website) error {
 	// /var/www is world-traversable, so the Nginx worker (www-data) can
 	// always read the page; /etc/jenderal may not be.
-	if _, err := s.exec.RunSudo(ctx, "mkdir", "-p", "/var/www/jenderal-suspend"); err != nil {
+	if err := s.runSudoOK(ctx, "mkdir", "-p", suspendPageDir); err != nil {
 		return fmt.Errorf("create suspend page directory: %w", err)
 	}
 	pageTmp, err := os.CreateTemp("", "jenderal_suspend_page_*.html")
@@ -1020,12 +1041,10 @@ func (s *Service) writeSuspendedConfig(ctx context.Context, w model.Website) err
 	if err := pageTmp.Close(); err != nil {
 		return fmt.Errorf("close temp suspend page: %w", err)
 	}
-	if result, err := s.exec.RunSudo(ctx, "cp", pagePath, "/etc/jenderal/suspend/suspended.html"); err != nil {
+	if err := s.runSudoOK(ctx, "cp", pagePath, suspendPagePath); err != nil {
 		return fmt.Errorf("write suspend page: %w", err)
-	} else if result.ExitCode != 0 {
-		return fmt.Errorf("write suspend page: %s", strings.TrimSpace(result.Stderr))
 	}
-	if _, err := s.exec.RunSudo(ctx, "chmod", "0644", "/var/www/jenderal-suspend/suspended.html"); err != nil {
+	if err := s.runSudoOK(ctx, "chmod", "0644", suspendPagePath); err != nil {
 		return fmt.Errorf("chmod suspend page: %w", err)
 	}
 
@@ -1080,6 +1099,10 @@ func (s *Service) writeSuspendedConfig(ctx context.Context, w model.Website) err
 
 // Suspend suspends a website by renaming its nginx config.
 func (s *Service) Suspend(ctx context.Context, id string) error {
+	return suspendError("suspend website", s.suspend(ctx, id))
+}
+
+func (s *Service) suspend(ctx context.Context, id string) error {
 	unlock := s.mutations.Lock(id)
 	defer unlock()
 	w, err := s.Get(ctx, id)
@@ -1119,6 +1142,10 @@ func (s *Service) Suspend(ctx context.Context, id string) error {
 
 // Enable re-enables a suspended website.
 func (s *Service) Enable(ctx context.Context, id string) error {
+	return suspendError("enable website", s.enable(ctx, id))
+}
+
+func (s *Service) enable(ctx context.Context, id string) error {
 	unlock := s.mutations.Lock(id)
 	defer unlock()
 	w, err := s.Get(ctx, id)

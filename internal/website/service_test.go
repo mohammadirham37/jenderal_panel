@@ -1501,3 +1501,70 @@ func TestDeleteReloadsPHPFPMInsteadOfRestarting(t *testing.T) {
 		}
 	}
 }
+
+func TestSuspendWritesThePageWhereNginxServesIt(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	insertTestWebsite(t, db, "ws-suspend-page", "example.com", "static", "", "active")
+
+	var copiedTo string
+	mock := &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			if name == "cp" && len(args) == 2 && strings.HasSuffix(args[1], ".html") {
+				copiedTo = args[1]
+			}
+			return &executor.Result{ExitCode: 0}, nil
+		},
+	}
+	svc := NewService(db, mock, nil)
+	if err := svc.Suspend(context.Background(), "ws-suspend-page"); err != nil {
+		t.Fatalf("Suspend() error = %v", err)
+	}
+	if copiedTo != "/var/www/jenderal-suspend/suspended.html" {
+		t.Fatalf("suspend page copied to %q, want the directory the suspended vhost serves", copiedTo)
+	}
+	vhost, err := RenderSuspendedVhost(SuspendedVhostData{Domain: "example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(vhost, "root "+suspendPageDir+";") {
+		t.Fatalf("suspended vhost does not serve %s:\n%s", suspendPageDir, vhost)
+	}
+}
+
+func TestSuspendSurfacesTheFailureReason(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	insertTestWebsite(t, db, "ws-suspend-fail", "example.com", "static", "", "active")
+
+	mock := &executor.MockExecutor{
+		RunFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			return &executor.Result{ExitCode: 0}, nil
+		},
+		RunSudoFunc: func(ctx context.Context, name string, args ...string) (*executor.Result, error) {
+			if name == "systemctl" && len(args) > 0 && args[0] == "reload" {
+				return &executor.Result{ExitCode: 1, Stderr: "Job for nginx.service failed"}, nil
+			}
+			return &executor.Result{ExitCode: 0}, nil
+		},
+	}
+	svc := NewService(db, mock, nil)
+	err := svc.Suspend(context.Background(), "ws-suspend-fail")
+	var domainErr *model.DomainError
+	if !errors.As(err, &domainErr) {
+		t.Fatalf("Suspend() error = %v, want a domain error the UI can show", err)
+	}
+	if !strings.Contains(domainErr.Message, "Job for nginx.service failed") {
+		t.Fatalf("message = %q, want the nginx reason", domainErr.Message)
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM websites WHERE id = 'ws-suspend-fail'`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" {
+		t.Fatalf("status = %q, want the site left active", status)
+	}
+}
