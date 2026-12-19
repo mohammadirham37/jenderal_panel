@@ -443,7 +443,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				Post("/websites/{id}/retry", websiteHandler.Retry)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Post("/websites/{id}/repair-laravel", websiteHandler.RepairLaravel)
-			r.With(auth.RequirePermission(deps.RBAC, "users.manage")).
+			r.With(auth.RequirePermission(deps.RBAC, "users.update")).
 				Post("/websites/{id}/owner", websiteHandler.TransferOwnership)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
 				Get("/websites/{id}/config", websiteHandler.GetConfig)

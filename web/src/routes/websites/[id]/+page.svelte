@@ -644,7 +644,7 @@ import { toast } from '#lib/stores/toast.js';
 	// Rendered by the shared TerminalConsole component; the console
 	// connects while its tab is active and disconnects on leave.
 	// Ownership (admin only): show the owner and allow transferring the site.
-	let canManageUsers = $derived(hasPermission($permissions, 'users.manage'));
+	let canManageUsers = $derived(hasPermission($permissions, 'users.update'));
 	let panelUsers = $state<{ id: string; email: string }[]>([]);
 	let transferTarget = $state('');
 	let transferring = $state(false);
