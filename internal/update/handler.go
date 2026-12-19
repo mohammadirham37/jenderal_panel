@@ -81,6 +81,17 @@ func (h *Handler) AptUpgrade(w http.ResponseWriter, r *http.Request) {
 	h.runApt(w, r, "apt_upgrade", h.svc.AptUpgrade)
 }
 
+// AptLastUpgrade handles GET /api/v1/server/apt/last-upgrade: the most
+// recent package upgrade recorded in apt's history log.
+func (h *Handler) AptLastUpgrade(w http.ResponseWriter, r *http.Request) {
+	last, err := h.svc.AptLastUpgrade(r.Context())
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, last)
+}
+
 // runApt starts an apt task and writes the audit entry shared by both apt
 // actions.
 func (h *Handler) runApt(w http.ResponseWriter, r *http.Request, action string, start func() (string, error)) {

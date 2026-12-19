@@ -269,26 +269,28 @@ func (s *Service) AptUpdate() (string, error) {
 	return taskID, nil
 }
 
-// AptUpgrade installs pending Ubuntu package upgrades (apt-get upgrade) as a
-// task. Local configuration files are kept when packages ship changed
-// defaults, so a server upgrade never silently rewrites hand-edited configs.
+// AptUpgrade refreshes the package index and installs pending Ubuntu
+// package upgrades (apt-get update, then apt-get upgrade) as one task, so an
+// upgrade never runs against a stale index. Local configuration files are
+// kept when packages ship changed defaults, so a server upgrade never
+// silently rewrites hand-edited configs.
 func (s *Service) AptUpgrade() (string, error) {
 	release, err := s.beginApt()
 	if err != nil {
 		return "", err
 	}
-	taskID := s.tasks.RunFuncWithOptions(taskrunner.Options{Name: "apt-get upgrade", Timeout: aptOpTimeout}, func(ctx context.Context, log func(string)) error {
+	taskID := s.tasks.RunFuncWithOptions(taskrunner.Options{Name: "apt-get update && upgrade", Timeout: aptOpTimeout}, func(ctx context.Context, log func(string)) error {
 		defer release()
-		return s.runApt(ctx, log, "upgrade")
+		return s.runApt(ctx, log, "update", "upgrade")
 	})
 	return taskID, nil
 }
 
-// runApt streams one apt-get operation into the task log. DEBIAN_FRONTEND and
-// the confold policy keep non-interactive runs from hanging on prompts, and
-// the lock timeout avoids failing instantly when another apt process holds
-// the dpkg lock.
-func (s *Service) runApt(ctx context.Context, log func(string), action string) error {
+// runApt streams apt-get operations, in order, into the task log; the first
+// failure stops the rest. DEBIAN_FRONTEND and the confold policy keep
+// non-interactive runs from hanging on prompts, and the lock timeout avoids
+// failing instantly when another apt process holds the dpkg lock.
+func (s *Service) runApt(ctx context.Context, log func(string), actions ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, aptOpTimeout)
 	defer cancel()
 	output := &taskLogWriter{log: log}
@@ -305,6 +307,20 @@ func (s *Service) runApt(ctx context.Context, log func(string), action string) e
 	if exit, err := s.runSudoStream(ctx, output, "bash", "-c", dbmanager.PGDGMetaPinScript()); err != nil || exit != 0 {
 		output.flush()
 		log("WARNING: could not pin the PostgreSQL (pgdg) meta packages.")
+	}
+	for _, action := range actions {
+		if err := s.runAptAction(ctx, output, log, action); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runAptAction runs one apt-get action in the AptUnit transient unit.
+func (s *Service) runAptAction(ctx context.Context, output *taskLogWriter, log func(string), action string) error {
+	if action == "upgrade" {
+		log("")
+		log("=== apt-get upgrade ===")
 	}
 	args := []string{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", action}
 	if action == "upgrade" {
@@ -326,6 +342,7 @@ func (s *Service) runApt(ctx context.Context, log func(string), action string) e
 	if exit != 0 {
 		return fmt.Errorf("apt-get %s exited with code %d", action, exit)
 	}
+	output.flush()
 	log("apt-get " + action + " finished.")
 	return nil
 }

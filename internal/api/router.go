@@ -1086,6 +1086,8 @@ func NewRouter(deps Dependencies) http.Handler {
 				Post("/server/apt/update", updateHandler.AptUpdate)
 			r.With(auth.RequirePermission(deps.RBAC, "update.perform")).
 				Post("/server/apt/upgrade", updateHandler.AptUpgrade)
+			r.With(auth.RequirePermission(deps.RBAC, "update.perform")).
+				Get("/server/apt/last-upgrade", updateHandler.AptLastUpgrade)
 
 			// Ubuntu release upgrade (24.04 -> 26.04) — admin-only.
 			r.With(auth.RequirePermission(deps.RBAC, "server.release_upgrade")).

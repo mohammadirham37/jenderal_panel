@@ -173,15 +173,41 @@
 
 	// ─── Ubuntu package updates (apt) ────────────────────────────────
 
-	let aptUpdateTaskId = $state('');
+	interface AptLastUpgrade {
+		found: boolean;
+		started_at?: string;
+		ended_at?: string;
+		source?: 'panel' | 'unattended' | 'manual';
+		command?: string;
+		count: number;
+		packages?: string[];
+	}
+
 	let aptUpgradeTaskId = $state('');
 	let aptBusy = $state(false);
 	let confirmAptUpgrade = $state(false);
+	let aptLast = $state<AptLastUpgrade | null>(null);
+	let aptLastLoading = $state(false);
+	let aptLastError = $state('');
+	let showAptPackages = $state(false);
 	const canManageOS = $derived(hasPermission($permissions, 'update.perform'));
 	const canReleaseUpgrade = $derived(hasPermission($permissions, 'server.release_upgrade'));
-	const aptInProgress = $derived(!!aptUpdateTaskId || !!aptUpgradeTaskId);
+	const aptInProgress = $derived(!!aptUpgradeTaskId);
 
-	async function startApt(kind: 'update' | 'upgrade') {
+	async function loadAptLast() {
+		if (!canManageOS) return;
+		aptLastLoading = true;
+		aptLastError = '';
+		try {
+			aptLast = await api.get<AptLastUpgrade>('/api/v1/server/apt/last-upgrade');
+		} catch (err) {
+			aptLastError = err instanceof Error ? err.message : translate($language, 'upd.os.last_failed');
+		} finally {
+			aptLastLoading = false;
+		}
+	}
+
+	async function startAptUpgrade() {
 		if (aptBusy || aptInProgress) {
 			toast.error(translate($language, 'upd.os.running'));
 			return;
@@ -189,14 +215,9 @@
 		confirmAptUpgrade = false;
 		aptBusy = true;
 		try {
-			const result = await api.post<{ task_id: string }>(`/api/v1/server/apt/${kind}`);
-			if (kind === 'update') {
-				aptUpdateTaskId = result.task_id;
-				toast.success(translate($language, 'upd.os.update_started'));
-			} else {
-				aptUpgradeTaskId = result.task_id;
-				toast.success(translate($language, 'upd.os.upgrade_started'));
-			}
+			const result = await api.post<{ task_id: string }>('/api/v1/server/apt/upgrade');
+			aptUpgradeTaskId = result.task_id;
+			toast.success(translate($language, 'upd.os.upgrade_started'));
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : translate($language, 'upd.os.start_failed'));
 		} finally {
@@ -206,20 +227,35 @@
 
 	function onAptComplete(_task: { status?: string }) {
 		// TaskProgress renders the outcome (including failures) itself; here we
-		// only release the buttons.
-		aptUpdateTaskId = '';
+		// release the button and refresh the last-upgrade summary.
 		aptUpgradeTaskId = '';
+		void loadAptLast();
 	}
 
 	function onAptMissing() {
-		aptUpdateTaskId = '';
 		aptUpgradeTaskId = '';
+	}
+
+	function aptDateTime(iso?: string): string {
+		if (!iso) return '-';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return iso;
+		return d.toLocaleString($language === 'id' ? 'id-ID' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
+	}
+
+	function aptAgo(iso?: string): string {
+		if (!iso) return '';
+		const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+		if (Number.isNaN(days) || days < 0) return '';
+		if (days === 0) return translate($language, 'upd.os.last_today');
+		return translate($language, 'upd.os.last_days_ago').replace('{n}', String(days));
 	}
 
 	onMount(() => {
 		expectedUpdateVersion = localStorage.getItem(updateTargetStorageKey) || '';
 		currentTaskId = localStorage.getItem(updateTaskStorageKey) || '';
 		void checkUpdate();
+		void loadAptLast();
 	});
 </script>
 
@@ -421,6 +457,63 @@
 			</div>
 			<p class="mt-1 text-xs text-gray-500">{translate($language, 'upd.os.desc')}</p>
 
+			<div class="mt-3 rounded-lg border border-gray-700 bg-gray-900/60 p-3 text-xs">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<span class="font-medium text-gray-300">{translate($language, 'upd.os.last_title')}</span>
+					<button
+						type="button"
+						onclick={loadAptLast}
+						disabled={aptLastLoading}
+						class="text-gray-500 hover:text-gray-300 cursor-pointer disabled:opacity-50"
+					>
+						{translate($language, 'upd.os.last_refresh')}
+					</button>
+				</div>
+				{#if aptLastLoading && !aptLast}
+					<p class="mt-2 text-gray-500">{translate($language, 'upd.os.last_loading')}</p>
+				{:else if aptLastError}
+					<p class="mt-2 text-red-400">{aptLastError}</p>
+				{:else if aptLast && aptLast.found}
+					<dl class="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-3">
+						<div>
+							<dt class="text-gray-500">{translate($language, 'upd.os.last_when')}</dt>
+							<dd class="text-gray-200">
+								{aptDateTime(aptLast.ended_at || aptLast.started_at)}
+								<span class="text-gray-500">{aptAgo(aptLast.ended_at || aptLast.started_at)}</span>
+							</dd>
+						</div>
+						<div>
+							<dt class="text-gray-500">{translate($language, 'upd.os.last_packages')}</dt>
+							<dd class="text-gray-200">
+								{translate($language, 'upd.os.last_count').replace('{n}', String(aptLast.count))}
+								{#if aptLast.packages && aptLast.packages.length > 0}
+									<button
+										type="button"
+										onclick={() => (showAptPackages = !showAptPackages)}
+										class="ml-1 text-blue-400 hover:text-blue-300 cursor-pointer"
+									>
+										{showAptPackages ? translate($language, 'upd.os.last_hide') : translate($language, 'upd.os.last_show')}
+									</button>
+								{/if}
+							</dd>
+						</div>
+						<div>
+							<dt class="text-gray-500">{translate($language, 'upd.os.last_source')}</dt>
+							<dd class="text-gray-200" title={aptLast.command || ''}>
+								{translate($language, `upd.os.source.${aptLast.source || 'manual'}`)}
+							</dd>
+						</div>
+					</dl>
+					{#if showAptPackages && aptLast.packages}
+						<p class="mt-2 max-h-40 overflow-y-auto break-words font-mono text-[11px] leading-relaxed text-gray-400">
+							{aptLast.packages.join(', ')}{aptLast.count > aptLast.packages.length ? ', …' : ''}
+						</p>
+					{/if}
+				{:else if aptLast}
+					<p class="mt-2 text-gray-500">{translate($language, 'upd.os.last_none')}</p>
+				{/if}
+			</div>
+
 			{#if confirmAptUpgrade}
 				<div class="mt-3 p-4 bg-yellow-950 border border-yellow-700 rounded-lg">
 					<p class="text-yellow-300 text-sm font-medium mb-1">{translate($language, 'upd.os.confirm_upgrade')}</p>
@@ -428,7 +521,7 @@
 					<div class="flex gap-2">
 						<button
 							type="button"
-							onclick={() => startApt('upgrade')}
+							onclick={startAptUpgrade}
 							disabled={aptBusy}
 							class="px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white text-sm font-medium rounded transition-colors cursor-pointer disabled:opacity-50"
 						>
@@ -444,29 +537,19 @@
 					</div>
 				</div>
 			{:else}
-				<div class="mt-3 flex flex-wrap gap-2">
-					<button
-						type="button"
-						onclick={() => startApt('update')}
-						disabled={aptBusy || aptInProgress}
-						title={translate($language, 'upd.os.update_hint')}
-						class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-					>
-						{translate($language, 'upd.os.update')}
-					</button>
+				<div class="mt-3">
 					<button
 						type="button"
 						onclick={() => (confirmAptUpgrade = true)}
 						disabled={aptBusy || aptInProgress}
 						title={translate($language, 'upd.os.upgrade_hint')}
-						class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+						class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50"
 					>
 						{translate($language, 'upd.os.upgrade')}
 					</button>
 				</div>
 			{/if}
 
-			<TaskProgress bind:taskId={aptUpdateTaskId} storageKey="jenderal_apt_update_task" onComplete={onAptComplete} onMissing={onAptMissing} />
 			<TaskProgress bind:taskId={aptUpgradeTaskId} storageKey="jenderal_apt_upgrade_task" onComplete={onAptComplete} onMissing={onAptMissing} />
 		</div>
 	{/if}
