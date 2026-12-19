@@ -712,8 +712,12 @@ import { toast } from '#lib/stores/toast.js';
 		}
 	}
 
+	let confirmTransfer = $state(false);
+	const transferTargetEmail = $derived(panelUsers.find((u) => u.id === transferTarget)?.email || '');
+
 	async function transferOwnership() {
 		if (!website || !transferTarget || transferring) return;
+		confirmTransfer = false;
 		transferring = true;
 		transferMsg = '';
 		transferError = '';
@@ -1707,26 +1711,53 @@ import { toast } from '#lib/stores/toast.js';
 									{website.created_by === $authUser?.id ? translate($language, 'wd.ownership.yours') : translate($language, 'wd.ownership.other')}
 								</p>
 							{/if}
-							<div class="mt-3 flex flex-wrap items-center gap-2">
-								<select
-									bind:value={transferTarget}
-									class="rounded-lg border border-gray-600 bg-gray-900 px-2.5 py-1.5 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
-									aria-label={translate($language, 'wd.ownership.new_owner')}
-								>
-									<option value="">{translate($language, 'wd.ownership.transfer_to')}</option>
-									{#each panelUsers as u (u.id)}
-										<option value={u.id}>{u.email}</option>
-									{/each}
-								</select>
-								<button
-									type="button"
-									onclick={transferOwnership}
-									disabled={!transferTarget || transferring}
-									class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									{transferring ? translate($language, 'wd.ownership.transferring') : translate($language, 'wd.ownership.transfer')}
-								</button>
-							</div>
+							<p class="mt-1 text-xs text-gray-500">{translate($language, 'wd.ownership.desc')}</p>
+							{#if confirmTransfer && transferTarget}
+								<div class="mt-3 rounded-lg border border-yellow-700 bg-yellow-950 p-3">
+									<p class="text-sm font-medium text-yellow-300">
+										{translate($language, 'wd.ownership.confirm').replace('{domain}', website.domain).replace('{email}', transferTargetEmail)}
+									</p>
+									<p class="mt-1 text-xs text-yellow-400">{translate($language, 'wd.ownership.confirm_desc')}</p>
+									<div class="mt-3 flex gap-2">
+										<button
+											type="button"
+											onclick={transferOwnership}
+											disabled={transferring}
+											class="rounded-lg bg-yellow-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-yellow-700 disabled:opacity-50"
+										>
+											{transferring ? translate($language, 'wd.ownership.transferring') : translate($language, 'wd.ownership.transfer')}
+										</button>
+										<button
+											type="button"
+											onclick={() => (confirmTransfer = false)}
+											class="rounded-lg bg-gray-600 px-3 py-1.5 text-xs text-white transition hover:bg-gray-500"
+										>
+											{translate($language, 'wd.ownership.cancel')}
+										</button>
+									</div>
+								</div>
+							{:else}
+								<div class="mt-3 flex flex-wrap items-center gap-2">
+									<select
+										bind:value={transferTarget}
+										class="rounded-lg border border-gray-600 bg-gray-900 px-2.5 py-1.5 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+										aria-label={translate($language, 'wd.ownership.new_owner')}
+									>
+										<option value="">{translate($language, 'wd.ownership.transfer_to')}</option>
+										{#each panelUsers.filter((u) => u.id !== website?.created_by) as u (u.id)}
+											<option value={u.id}>{u.email}</option>
+										{/each}
+									</select>
+									<button
+										type="button"
+										onclick={() => (confirmTransfer = true)}
+										disabled={!transferTarget || transferring}
+										class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+									>
+										{translate($language, 'wd.ownership.transfer')}
+									</button>
+								</div>
+							{/if}
 							{#if transferMsg}<p class="mt-2 text-xs text-green-400">{transferMsg}</p>{/if}
 							{#if transferError}<p class="mt-2 text-xs text-red-400">{transferError}</p>{/if}
 						</div>

@@ -85,6 +85,10 @@ const en = {
 	'wd.ownership.transferring': 'Transferring…',
 	'wd.ownership.transferred': 'Ownership transferred.',
 	'wd.ownership.transfer_failed': 'Transfer failed',
+	'wd.ownership.cancel': 'Cancel',
+	'wd.ownership.desc': 'Admins can move this website to another panel account. The new owner gets full access to it; the previous owner loses access.',
+	'wd.ownership.confirm': 'Transfer {domain} to {email}?',
+	'wd.ownership.confirm_desc': 'The website and its backups and backup schedules move to the new owner, and SSH access follows. The previous owner can no longer see or manage it. Files, databases and the running site are not changed.',
 
 	// Health check
 	'wd.health.title': 'Health check',
@@ -654,6 +658,10 @@ const id: Record<keyof typeof en, string> = {
 	'wd.ownership.transferring': 'Sedang mentransfer…',
 	'wd.ownership.transferred': 'Kepemilikan berhasil ditransfer.',
 	'wd.ownership.transfer_failed': 'Transfer gagal',
+	'wd.ownership.cancel': 'Batal',
+	'wd.ownership.desc': 'Admin dapat memindahkan website ini ke akun panel lain. Pemilik baru mendapat akses penuh; pemilik lama kehilangan akses.',
+	'wd.ownership.confirm': 'Pindahkan {domain} ke {email}?',
+	'wd.ownership.confirm_desc': 'Website beserta backup dan jadwal backup-nya pindah ke pemilik baru, dan akses SSH ikut menyesuaikan. Pemilik lama tidak bisa lagi melihat atau mengelolanya. File, database, dan situs yang berjalan tidak diubah.',
 
 	// Health check
 	'wd.health.title': 'Pemeriksaan Kesehatan',

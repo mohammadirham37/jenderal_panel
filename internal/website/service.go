@@ -541,14 +541,41 @@ func (s *Service) TransferOwnership(ctx context.Context, websiteID, userID strin
 		return model.Website{}, model.NewValidationError("target user not found")
 	}
 
-	res, err := s.db.ExecContext(ctx,
+	current, err := s.Get(ctx, websiteID)
+	if err != nil {
+		return model.Website{}, err
+	}
+
+	// The site's backups and backup schedules are scoped by created_by; move
+	// them with the site so the previous owner can no longer download its
+	// data and the new owner sees its history.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.Website{}, fmt.Errorf("transfer website ownership: %w", err)
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := tx.ExecContext(ctx,
 		`UPDATE websites SET created_by = ?, updated_at = ? WHERE id = ?`,
-		userID, time.Now().UTC().Format(time.RFC3339), websiteID)
+		userID, now, websiteID)
 	if err != nil {
 		return model.Website{}, fmt.Errorf("transfer website ownership: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return model.Website{}, model.ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE backups SET created_by = ? WHERE type = 'website' AND target = ?`,
+		userID, current.Domain); err != nil {
+		return model.Website{}, fmt.Errorf("transfer website backups: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE backup_schedules SET created_by = ?, updated_at = ? WHERE type = 'website' AND target = ?`,
+		userID, now, current.Domain); err != nil {
+		return model.Website{}, fmt.Errorf("transfer website backup schedules: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return model.Website{}, fmt.Errorf("transfer website ownership: %w", err)
 	}
 	return s.Get(ctx, websiteID)
 }
