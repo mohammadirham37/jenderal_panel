@@ -57,7 +57,8 @@ test('sends pasted material only to the custom endpoint', () => {
 				website_id: 'ws-1',
 				domain: 'example.com',
 				certificate_pem: 'CERT',
-				private_key_pem: 'KEY'
+				private_key_pem: 'KEY',
+				chain_pem: ''
 			}
 		}
 	);
@@ -84,7 +85,8 @@ test('omits website ownership from scoped custom installation', () => {
 			body: {
 				domain: 'example.com',
 				certificate_pem: 'CERT',
-				private_key_pem: 'KEY'
+				private_key_pem: 'KEY',
+				chain_pem: ''
 			}
 		}
 	);
@@ -102,5 +104,12 @@ test('sends hsts only when the box is ticked', () => {
 	assert.equal(
 		buildWebsiteSSLInstallRequest('custom', 'site1', { domain: 'example.com', certificatePEM: 'C', privateKeyPEM: 'K', hsts: true }).body.hsts,
 		true
+	);
+});
+
+test('sends the optional CA bundle with custom material', () => {
+	assert.equal(
+		buildWebsiteSSLInstallRequest('custom', 'site1', { domain: 'example.com', certificatePEM: 'C', privateKeyPEM: 'K', chainPEM: 'CA' }).body.chain_pem,
+		'CA'
 	);
 });

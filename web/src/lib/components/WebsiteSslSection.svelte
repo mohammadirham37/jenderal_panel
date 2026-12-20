@@ -49,6 +49,27 @@
 	let installMode = $state<'letsencrypt' | 'custom'>('letsencrypt');
 	let certificatePEM = $state('');
 	let privateKeyPEM = $state('');
+	let chainPEM = $state('');
+
+	// Reads a picked certificate/key file into the matching textarea.
+	async function loadPEMFile(event: Event, target: 'cert' | 'chain' | 'key') {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		if (file.size > 512 * 1024) {
+			toast.error(translate($language, 'wss.fileTooLarge'));
+			return;
+		}
+		const text = await file.text();
+		if (!text.includes('-----BEGIN')) {
+			toast.error(translate($language, 'wss.fileNotPem'));
+			return;
+		}
+		if (target === 'cert') certificatePEM = text;
+		else if (target === 'chain') chainPEM = text;
+		else privateKeyPEM = text;
+	}
 	let issuing = $state(false);
 	let issueHSTS = $state(false);
 	let hstsEnabled = $state(false);
@@ -181,6 +202,7 @@
 				domain: issueDomain,
 				certificatePEM,
 				privateKeyPEM,
+				chainPEM,
 				wildcard: wildcardIssue,
 				cfToken: wildcardToken,
 				hsts: issueHSTS
@@ -208,7 +230,8 @@
 
 	function formIsValid(): boolean {
 		if (!website || !issueDomain) return false;
-		if (installMode === 'custom') return !!certificatePEM.trim() && !!privateKeyPEM.trim();
+		// The key may be inside the certificate field (a single .pem bundle).
+		if (installMode === 'custom') return !!certificatePEM.trim();
 		return true;
 	}
 
@@ -311,6 +334,7 @@
 		issueDomain = issueDomains[0] || '';
 		certificatePEM = '';
 		privateKeyPEM = '';
+		chainPEM = '';
 		wildcardIssue = false;
 		wildcardToken = '';
 		showIssueForm = true;
@@ -322,6 +346,7 @@
 		issueHSTS = hstsEnabled;
 		certificatePEM = '';
 		privateKeyPEM = '';
+		chainPEM = '';
 		showIssueForm = true;
 	}
 
@@ -331,6 +356,7 @@
 		installMode = 'letsencrypt';
 		certificatePEM = '';
 		privateKeyPEM = '';
+		chainPEM = '';
 	}
 
 	$effect(() => {
@@ -413,29 +439,40 @@
 			{/if}
 			{#if installMode === 'custom'}
 				<div class="mt-4 grid grid-cols-1 gap-4">
-					<div>
-						<label for="ssl-certificate-pem" class="block text-sm text-gray-400 mb-1">{translate($language, 'wss.certPem')}</label>
-						<textarea
-							id="ssl-certificate-pem"
-							bind:value={certificatePEM}
-							rows={8}
-							spellcheck="false"
-							placeholder="-----BEGIN CERTIFICATE-----"
-							class="w-full px-3 py-2 bg-gray-950 border border-gray-600 rounded text-gray-200 text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-blue-500"
-						></textarea>
+					<div class="rounded-lg border border-blue-900/60 bg-blue-950/30 p-3 text-xs text-blue-200">
+						<p class="font-medium">{translate($language, 'wss.customGuideTitle')}</p>
+						<p class="mt-1 text-blue-300/90">{translate($language, 'wss.customGuide')}</p>
 					</div>
-					<div>
-						<label for="ssl-private-key-pem" class="block text-sm text-gray-400 mb-1">{translate($language, 'wss.keyPem')}</label>
-						<textarea
-							id="ssl-private-key-pem"
-							bind:value={privateKeyPEM}
-							rows={8}
-							spellcheck="false"
-							placeholder="-----BEGIN PRIVATE KEY-----"
-							class="w-full px-3 py-2 bg-gray-950 border border-gray-600 rounded text-gray-200 text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-blue-500"
-						></textarea>
-						<p class="mt-1 text-xs text-gray-500">{translate($language, 'wss.keyHint')}</p>
-					</div>
+					{#each [
+						{ id: 'ssl-certificate-pem', target: 'cert', label: 'wss.certPem', placeholder: '-----BEGIN CERTIFICATE-----', hints: ['wss.certHint1', 'wss.certHint2', 'wss.certHint3'] },
+						{ id: 'ssl-chain-pem', target: 'chain', label: 'wss.chainPem', placeholder: '-----BEGIN CERTIFICATE-----  (intermediate / CA bundle)', hints: ['wss.chainHint1', 'wss.chainHint2'] },
+						{ id: 'ssl-private-key-pem', target: 'key', label: 'wss.keyPem', placeholder: '-----BEGIN PRIVATE KEY-----', hints: ['wss.keyHint1', 'wss.keyHint2', 'wss.keyHint'] }
+					] as const as field (field.id)}
+						<div>
+							<div class="mb-1 flex items-center justify-between gap-2">
+								<label for={field.id} class="block text-sm text-gray-400">{translate($language, field.label)}</label>
+								<label class="cursor-pointer text-xs text-blue-400 hover:text-blue-300">
+									{translate($language, 'wss.pickFile')}
+									<input type="file" class="hidden" accept=".pem,.crt,.cer,.cert,.key,.ca-bundle,.ca,.txt" onchange={(e) => loadPEMFile(e, field.target)} />
+								</label>
+							</div>
+							{#if field.target === 'cert'}
+								<textarea id={field.id} bind:value={certificatePEM} rows={8} spellcheck="false" placeholder={field.placeholder}
+									class="w-full px-3 py-2 bg-gray-950 border border-gray-600 rounded text-gray-200 text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+							{:else if field.target === 'chain'}
+								<textarea id={field.id} bind:value={chainPEM} rows={5} spellcheck="false" placeholder={field.placeholder}
+									class="w-full px-3 py-2 bg-gray-950 border border-gray-600 rounded text-gray-200 text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+							{:else}
+								<textarea id={field.id} bind:value={privateKeyPEM} rows={6} spellcheck="false" placeholder={field.placeholder}
+									class="w-full px-3 py-2 bg-gray-950 border border-gray-600 rounded text-gray-200 text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+							{/if}
+							<ul class="mt-1 list-disc space-y-0.5 pl-4 text-xs text-gray-500">
+								{#each field.hints as hint (hint)}
+									<li>{translate($language, hint)}</li>
+								{/each}
+							</ul>
+						</div>
+					{/each}
 				</div>
 			{/if}
 			<div class="mt-4 rounded-lg border border-gray-700 bg-gray-900/50 p-3">

@@ -52,7 +52,10 @@ type customRequest struct {
 	Domain         string `json:"domain"`
 	CertificatePEM string `json:"certificate_pem"`
 	PrivateKeyPEM  string `json:"private_key_pem"`
-	HSTS           bool   `json:"hsts"`
+	// ChainPEM is the optional CA bundle / intermediate certificates when
+	// the provider ships them as a separate file.
+	ChainPEM string `json:"chain_pem"`
+	HSTS     bool   `json:"hsts"`
 }
 
 type autoRenewRequest struct {
@@ -158,10 +161,11 @@ func (h *Handler) InstallCustomForWebsite(w http.ResponseWriter, r *http.Request
 func (h *Handler) installCustom(w http.ResponseWriter, r *http.Request, websiteID string, req customRequest) {
 	cert, err := h.svc.InstallCustom(
 		r.Context(), websiteID, req.Domain,
-		[]byte(req.CertificatePEM), []byte(req.PrivateKeyPEM),
+		[]byte(req.CertificatePEM+"\n"+req.ChainPEM), []byte(req.PrivateKeyPEM),
 	)
 	req.CertificatePEM = ""
 	req.PrivateKeyPEM = ""
+	req.ChainPEM = ""
 	if err != nil {
 		httputil.HandleError(w, err)
 		return

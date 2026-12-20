@@ -15,7 +15,7 @@ export function domainsForWebsite(websites, websiteID) {
 
 /**
  * @param {'letsencrypt' | 'custom'} mode
- * @param {{ websiteId: string, domain: string, certificatePEM: string, privateKeyPEM: string }} values
+ * @param {{ websiteId: string, domain: string, certificatePEM: string, privateKeyPEM: string, chainPEM?: string }} values
  */
 export function buildSSLInstallRequest(mode, values) {
 	const base = {
@@ -28,7 +28,8 @@ export function buildSSLInstallRequest(mode, values) {
 			body: {
 				...base,
 				certificate_pem: values.certificatePEM,
-				private_key_pem: values.privateKeyPEM
+				private_key_pem: values.privateKeyPEM,
+				chain_pem: values.chainPEM || ''
 			}
 		};
 	}
@@ -38,7 +39,7 @@ export function buildSSLInstallRequest(mode, values) {
 /**
  * @param {'letsencrypt' | 'custom'} mode
  * @param {string} websiteID
- * @param {{ domain: string, certificatePEM?: string, privateKeyPEM?: string, wildcard?: boolean, cfToken?: string, hsts?: boolean }} values
+ * @param {{ domain: string, certificatePEM?: string, privateKeyPEM?: string, chainPEM?: string, wildcard?: boolean, cfToken?: string, hsts?: boolean }} values
  */
 export function buildWebsiteSSLInstallRequest(mode, websiteID, values) {
 	const operationAPI = websiteOperationAPI(websiteID);
@@ -54,7 +55,8 @@ export function buildWebsiteSSLInstallRequest(mode, websiteID, values) {
 			body: {
 				...body,
 				certificate_pem: values.certificatePEM || '',
-				private_key_pem: values.privateKeyPEM || ''
+				private_key_pem: values.privateKeyPEM || '',
+				chain_pem: values.chainPEM || ''
 			}
 		};
 	}

@@ -3,6 +3,7 @@ package ssl
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"strings"
 	"time"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/model"
@@ -35,13 +36,17 @@ func validateCertificateMaterial(certPEM, keyPEM []byte, domain string, now time
 		return certificateMetadata{}, model.NewValidationError("certificate is invalid")
 	}
 	if err := leaf.VerifyHostname(domain); err != nil {
-		return certificateMetadata{}, model.NewValidationError("certificate does not cover the selected domain")
+		names := leaf.DNSNames
+		if len(names) == 0 && leaf.Subject.CommonName != "" {
+			names = []string{leaf.Subject.CommonName}
+		}
+		return certificateMetadata{}, model.NewValidationError("certificate does not cover " + domain + "; it is issued for: " + strings.Join(names, ", "))
 	}
 	if leaf.NotBefore.After(now) {
-		return certificateMetadata{}, model.NewValidationError("certificate is not valid yet")
+		return certificateMetadata{}, model.NewValidationError("certificate is not valid yet (valid from " + leaf.NotBefore.UTC().Format("2006-01-02 15:04 UTC") + ")")
 	}
 	if !leaf.NotAfter.After(now) {
-		return certificateMetadata{}, model.NewValidationError("certificate has expired")
+		return certificateMetadata{}, model.NewValidationError("certificate expired on " + leaf.NotAfter.UTC().Format("2006-01-02"))
 	}
 
 	return certificateMetadata{NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter}, nil

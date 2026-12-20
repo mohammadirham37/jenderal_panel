@@ -27,6 +27,16 @@ func (s *Service) InstallCustom(ctx context.Context, websiteID, domain string, c
 	if site.Status != "active" {
 		return model.SSLCertificate{}, model.NewValidationError("SSL certificates can only be installed on an active website")
 	}
+	if len(certPEM) > maxCertificatePEMSize || len(keyPEM) > maxPrivateKeyPEMSize {
+		return model.SSLCertificate{}, model.NewValidationError("certificate material is too large")
+	}
+	// Rebuild the pasted material (any chain order, CA bundle, a .pem that
+	// also holds the key) into leaf + intermediates and a separate key.
+	prepared, err := prepareCustomCertificate(certPEM, keyPEM)
+	if err != nil {
+		return model.SSLCertificate{}, err
+	}
+	certPEM, keyPEM = prepared.CertificatePEM, prepared.PrivateKeyPEM
 	metadata, err := validateCertificateMaterial(certPEM, keyPEM, domain, time.Now().UTC())
 	if err != nil {
 		return model.SSLCertificate{}, err
