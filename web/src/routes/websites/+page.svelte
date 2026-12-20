@@ -929,7 +929,7 @@ import type { ServerInfo } from '#lib/types.js';
 		</div>
 	{:else if viewMode === 'table'}
 		<div class="overflow-x-auto rounded-xl border border-gray-700 bg-gray-800">
-			<table class="w-full min-w-[800px] text-sm">
+			<table class="w-full min-w-[920px] text-sm">
 				<thead>
 					<tr class="border-b border-gray-700 text-left text-[11px] uppercase tracking-wider text-gray-400">
 						<th class="px-4 py-2.5 font-medium">{translate($language, 'wl.labelDomain')}</th>
@@ -939,6 +939,7 @@ import type { ServerInfo } from '#lib/types.js';
 						<th class="px-3 py-2.5 text-right font-medium" title={translate($language, 'wl.sizeHint')}>{translate($language, 'wl.labelSize')}</th>
 						<th class="px-3 py-2.5 text-right font-medium" title={translate($language, 'wl.bandwidthMonthHint')}>{translate($language, 'wl.labelBandwidth')}</th>
 						<th class="px-3 py-2.5 font-medium">{translate($language, 'wl.labelCreated')}</th>
+						<th class="px-3 py-2.5 font-medium">{translate($language, 'wl.labelOwnerUser')}</th>
 						<th class="px-4 py-2.5"><span class="sr-only">{translate($language, 'wl.labelActions')}</span></th>
 					</tr>
 				</thead>
@@ -961,7 +962,14 @@ import type { ServerInfo } from '#lib/types.js';
 							<td class="px-3 py-2.5 text-gray-300">{usesPHP(website) ? website.php_version : '—'}</td>
 							<td class="px-3 py-2.5 text-right tabular-nums text-gray-300">{sizeLabel(website)}</td>
 							<td class="px-3 py-2.5 text-right tabular-nums text-gray-300">{formatBytes(website.bandwidth_bytes)}</td>
-							<td class="px-3 py-2.5 text-gray-400" title={website.owner_email || translate($language, 'wl.ownerLegacy')}>{new Date(website.created_at).toLocaleDateString()}</td>
+							<td class="px-3 py-2.5 text-gray-400">{new Date(website.created_at).toLocaleDateString()}</td>
+							<td class="max-w-[220px] px-3 py-2.5">
+								{#if website.owner_email}
+									<span class="block truncate text-gray-300" title={website.owner_email}>{website.owner_email}</span>
+								{:else}
+									<span class="text-gray-500">{translate($language, 'wl.ownerLegacy')}</span>
+								{/if}
+							</td>
 							<td class="px-4 py-2.5">{@render rowActions(website, true)}</td>
 						</tr>
 					{/each}
