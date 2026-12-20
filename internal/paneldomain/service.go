@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -74,11 +75,16 @@ type Service struct {
 	audit          *audit.Service
 	tasks          *taskrunner.Runner
 	upstreamScheme string
+
+	// statFile and readFile access the certificate as the panel's own
+	// (non-root) user; tests replace them to simulate permission errors.
+	statFile func(string) (os.FileInfo, error)
+	readFile func(string) ([]byte, error)
 }
 
 // NewService creates a new paneldomain Service.
 func NewService(db *sql.DB, exec executor.CommandExecutor, auditSvc *audit.Service) *Service {
-	return &Service{db: db, exec: exec, audit: auditSvc}
+	return &Service{db: db, exec: exec, audit: auditSvc, statFile: os.Stat, readFile: os.ReadFile}
 }
 
 // SetTaskRunner wires the task runner so setup/renew run as visible tasks.
@@ -156,7 +162,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			st.VhostPresent = true
 		}
 	}
-	if data, err := os.ReadFile(certFile); err == nil {
+	if data, err := s.readCert(ctx); err == nil {
 		if block, _ := pem.Decode(data); block != nil {
 			if leaf, err := x509.ParseCertificate(block.Bytes); err == nil {
 				st.CertExpiry = leaf.NotAfter.UTC().Format(time.RFC3339)
@@ -453,7 +459,7 @@ func (s *Service) setup(ctx context.Context, domain, email string, write func(st
 	}
 	lego := ssl.NewLegoClient(email, "/var/lib/jenderal/acme")
 	certPEM, keyPEM, err := lego.ObtainCertificate(domain, webroot)
-	if err != nil && !existingCertValidFor(domain) {
+	if err != nil && !s.existingCertValidFor(ctx, domain) {
 		return fmt.Errorf("obtain certificate: %w", err)
 	}
 	keptExisting := err != nil
@@ -464,13 +470,9 @@ func (s *Service) setup(ctx context.Context, domain, email string, write func(st
 		// already on disk; the renewal sweep will retry later.
 		write("Could not obtain a new certificate (" + strings.TrimSpace(err.Error()) + "); keeping the existing one…")
 	} else {
-		if err := s.writeSudoFile(ctx, certFile, string(certPEM)); err != nil {
+		if err := s.installCertificate(ctx, certPEM, keyPEM); err != nil {
 			return err
 		}
-		if err := s.writeSudoFile(ctx, keyFile, string(keyPEM)); err != nil {
-			return err
-		}
-		_, _ = s.exec.RunSudo(ctx, "chmod", "0600", keyFile)
 	}
 
 	// 3. HTTPS vhost.
@@ -486,10 +488,80 @@ func (s *Service) setup(ctx context.Context, domain, email string, write func(st
 	return nil
 }
 
+// installCertificate writes the certificate and key as root and applies the
+// expected permissions: the certificate (public) must be readable by the
+// panel's non-root user for status, renewal and vhost refresh; the key stays
+// root-only (nginx reads it as root).
+func (s *Service) installCertificate(ctx context.Context, certPEM, keyPEM []byte) error {
+	if err := s.writeSudoFile(ctx, certFile, string(certPEM)); err != nil {
+		return err
+	}
+	if err := s.writeSudoFile(ctx, keyFile, string(keyPEM)); err != nil {
+		return err
+	}
+	return s.applyCertPermissions(ctx)
+}
+
+// applyCertPermissions sets 0755 on the certificate directory, 0644 on the
+// certificate and 0600 on the key. Installs from before this fix created
+// the directory 0700 and the certificate 0600 (root-only), which the panel
+// user cannot read.
+func (s *Service) applyCertPermissions(ctx context.Context) error {
+	for _, step := range []struct{ mode, path string }{
+		{"0755", certDir},
+		{"0644", certFile},
+		{"0600", keyFile},
+	} {
+		result, err := s.exec.RunSudo(ctx, "chmod", step.mode, step.path)
+		if err != nil {
+			return fmt.Errorf("chmod %s %s: %w", step.mode, step.path, err)
+		}
+		if result.ExitCode != 0 {
+			return fmt.Errorf("chmod %s %s: %s", step.mode, step.path, strings.TrimSpace(result.Stderr))
+		}
+	}
+	return nil
+}
+
+// certPresent reports whether the certificate exists. A permission error
+// (an install from before the permission fix) is repaired once and the
+// check retried; any error other than "does not exist" is returned so
+// callers never mistake an unreadable certificate for a missing one.
+func (s *Service) certPresent(ctx context.Context) (bool, error) {
+	_, err := s.statFile(certFile)
+	if errors.Is(err, os.ErrPermission) {
+		if herr := s.applyCertPermissions(ctx); herr != nil {
+			return false, fmt.Errorf("%w (repair failed: %v)", err, herr)
+		}
+		_, err = s.statFile(certFile)
+	}
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// readCert reads the certificate, repairing its permissions once when the
+// panel user is denied access.
+func (s *Service) readCert(ctx context.Context) ([]byte, error) {
+	data, err := s.readFile(certFile)
+	if errors.Is(err, os.ErrPermission) {
+		if herr := s.applyCertPermissions(ctx); herr != nil {
+			return nil, fmt.Errorf("%w (repair failed: %v)", err, herr)
+		}
+		data, err = s.readFile(certFile)
+	}
+	return data, err
+}
+
 // existingCertValidFor reports whether a certificate already installed at
 // certFile is still current and covers the domain (from an earlier setup).
-func existingCertValidFor(domain string) bool {
-	data, err := os.ReadFile(certFile)
+func (s *Service) existingCertValidFor(ctx context.Context, domain string) bool {
+	data, err := s.readCert(ctx)
 	if err != nil {
 		return false
 	}
@@ -553,10 +625,7 @@ func (s *Service) Renew(ctx context.Context) (string, error) {
 			if err != nil {
 				return fmt.Errorf("obtain certificate: %w", err)
 			}
-			if err := s.writeSudoFile(taskCtx, certFile, string(certPEM)); err != nil {
-				return err
-			}
-			if err := s.writeSudoFile(taskCtx, keyFile, string(keyPEM)); err != nil {
+			if err := s.installCertificate(taskCtx, certPEM, keyPEM); err != nil {
 				return err
 			}
 			if err := s.reloadNginx(taskCtx); err != nil {
@@ -635,8 +704,15 @@ func (s *Service) refreshVhost(ctx context.Context) {
 	}
 	upstream := s.upstreamURL()
 	bodySize := s.bodySize(ctx)
+	// An unreadable certificate is not a missing one: never downgrade a
+	// working HTTPS vhost to HTTP-only because the check itself failed.
+	hasCert, err := s.certPresent(ctx)
+	if err != nil {
+		log.Printf("panel domain vhost refresh skipped: cannot check certificate: %v", err)
+		return
+	}
 	desired := renderHTTPVhost(domain, acmeWebroot, upstream, bodySize)
-	if _, err := os.Stat(certFile); err == nil {
+	if hasCert {
 		desired = renderTLSVhost(domain, upstream, certFile, keyFile, acmeWebroot, bodySize)
 	}
 	if strings.TrimSpace(result.Stdout) == strings.TrimSpace(desired) {
@@ -662,8 +738,9 @@ func (s *Service) renewIfDue(ctx context.Context) {
 	if err != nil || !enabled || domain == "" {
 		return
 	}
-	data, err := os.ReadFile(certFile)
+	data, err := s.readCert(ctx)
 	if err != nil {
+		log.Printf("panel domain renewal check: %v", err)
 		return
 	}
 	block, _ := pem.Decode(data)
