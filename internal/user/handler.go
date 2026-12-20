@@ -205,6 +205,9 @@ func (h *Handler) provisionSSH(r *http.Request, userID, password string) error {
 		return nil
 	}
 	if err := h.ssh.Provision(r.Context(), userID); err != nil {
+		// A refused account (e.g. a name taken by a system account) must
+		// not stay flagged as SSH-enabled.
+		_ = h.auth.SetSSHEnabled(r.Context(), userID, false)
 		return err
 	}
 	if password == "" {

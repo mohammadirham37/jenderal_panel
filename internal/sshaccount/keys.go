@@ -2,6 +2,7 @@ package sshaccount
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -46,12 +47,33 @@ func (s *Service) ListKeys(ctx context.Context, userID string) ([]model.SSHKey, 
 // AddKey validates a pasted OpenSSH public key with ssh-keygen, stores it, and
 // rewrites authorized_keys from the database.
 func (s *Service) AddKey(ctx context.Context, userID, name, publicKey string) (model.SSHKey, error) {
+	key, err := s.addKey(ctx, userID, name, publicKey)
+	return key, visibleError("could not add the SSH key", err)
+}
+
+// visibleError keeps domain errors and turns anything else into one, so the
+// UI shows the reason instead of "check the panel log".
+func visibleError(action string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var domainErr *model.DomainError
+	if errors.As(err, &domainErr) {
+		return err
+	}
+	return model.NewDomainError("SERVICE_ERROR", action+": "+err.Error(), err)
+}
+
+func (s *Service) addKey(ctx context.Context, userID, name, publicKey string) (model.SSHKey, error) {
 	u, err := s.loadUser(ctx, userID)
 	if err != nil {
 		return model.SSHKey{}, err
 	}
 	if !u.SSHEnabled {
 		return model.SSHKey{}, model.NewValidationError("enable SSH access for this user before adding keys")
+	}
+	if err := s.requireManageableAccount(ctx, u.Username); err != nil {
+		return model.SSHKey{}, err
 	}
 	key, err := s.fingerprintKey(ctx, publicKey)
 	if err != nil {
@@ -85,6 +107,9 @@ func (s *Service) AddKey(ctx context.Context, userID, name, publicKey string) (m
 	}
 
 	if err := s.RewriteAuthorizedKeys(ctx, userID); err != nil {
+		// Keep the list and authorized_keys in step: a key that could not be
+		// installed is not stored either.
+		_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM user_ssh_keys WHERE id = ?`, key.ID)
 		return model.SSHKey{}, err
 	}
 	_ = s.audit.Log(ctx, audit.LogEntry{Action: "ssh_key_add", Module: "ssh", Target: u.Username, Detail: "added key " + key.Fingerprint})
@@ -118,6 +143,9 @@ func (s *Service) RewriteAuthorizedKeys(ctx context.Context, userID string) erro
 	}
 	if !ValidateUsername(u.Username) {
 		return ErrInvalidUsername
+	}
+	if err := s.requireManageableAccount(ctx, u.Username); err != nil {
+		return err
 	}
 	exists, err := s.accountExists(ctx, u.Username)
 	if err != nil {

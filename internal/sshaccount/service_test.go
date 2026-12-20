@@ -137,6 +137,9 @@ type fakeSSHExecutor struct {
 	chmodN        int
 	calls         [][]string
 	teeWrites     []string
+	// passwd/groups override what getent and id -nG report for the account.
+	passwd string
+	groups string
 }
 
 func (f *fakeSSHExecutor) Run(ctx context.Context, name string, args ...string) (*executor.Result, error) {
@@ -146,8 +149,22 @@ func (f *fakeSSHExecutor) Run(ctx context.Context, name string, args ...string) 
 func (f *fakeSSHExecutor) RunSudo(ctx context.Context, name string, args ...string) (*executor.Result, error) {
 	f.calls = append(f.calls, append([]string{name}, args...))
 	switch name {
+	case "getent":
+		if f.passwd != "" {
+			return &executor.Result{ExitCode: 0, Stdout: f.passwd + "\n"}, nil
+		}
+		if f.exists && len(args) == 2 {
+			return &executor.Result{ExitCode: 0, Stdout: args[1] + ":x:1001:1001::/home/" + args[1] + ":/bin/bash\n"}, nil
+		}
+		return &executor.Result{ExitCode: 2}, nil
 	case "id":
-		if f.exists {
+		if len(args) > 0 && args[0] == "-nG" {
+			if f.groups != "" {
+				return &executor.Result{ExitCode: 0, Stdout: f.groups + "\n"}, nil
+			}
+			return &executor.Result{ExitCode: 0, Stdout: args[len(args)-1] + "\n"}, nil
+		}
+		if f.exists || f.passwd != "" {
 			return &executor.Result{ExitCode: 0}, nil
 		}
 		return &executor.Result{ExitCode: 1}, nil

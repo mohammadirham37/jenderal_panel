@@ -505,6 +505,9 @@ func cmdServe() {
 	// Converge SSH site grants in the background: sites provisioned before
 	// this wiring existed, or while an account was missing, gain access here.
 	go func() {
+		if err := sshAccountSvc.HealServiceAccount(bgCtx); err != nil {
+			logger.Warn("could not secure the panel service account", "error", err)
+		}
 		if err := sshAccountSvc.ReconcileAll(bgCtx); err != nil {
 			logger.Warn("ssh account reconciliation failed", "error", err)
 		}

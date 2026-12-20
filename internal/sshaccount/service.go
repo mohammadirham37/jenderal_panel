@@ -107,6 +107,9 @@ func (s *Service) Provision(ctx context.Context, userID string) error {
 	if !ValidateUsername(u.Username) {
 		return ErrInvalidUsername
 	}
+	if err := s.requireManageableAccount(ctx, u.Username); err != nil {
+		return err
+	}
 
 	result, err := s.exec.RunSudo(ctx, "useradd",
 		"--create-home",
@@ -143,6 +146,11 @@ func (s *Service) Lock(ctx context.Context, userID string) error {
 	if !ValidateUsername(u.Username) {
 		return ErrInvalidUsername
 	}
+	if protected, err := s.isProtectedAccount(ctx, u.Username); err != nil {
+		return err
+	} else if protected {
+		return nil // never the panel's account to lock
+	}
 	exists, err := s.accountExists(ctx, u.Username)
 	if err != nil {
 		return err
@@ -168,6 +176,9 @@ func (s *Service) Resume(ctx context.Context, userID string) error {
 	}
 	if !ValidateUsername(u.Username) {
 		return ErrInvalidUsername
+	}
+	if err := s.requireManageableAccount(ctx, u.Username); err != nil {
+		return err
 	}
 	exists, err := s.accountExists(ctx, u.Username)
 	if err != nil {
@@ -205,6 +216,11 @@ func (s *Service) SetPassword(ctx context.Context, userID, password string) erro
 	}
 	if !ValidateUsername(u.Username) {
 		return ErrInvalidUsername
+	}
+	if protected, err := s.isProtectedAccount(ctx, u.Username); err != nil {
+		return err
+	} else if protected {
+		return nil // never set the password of an account the panel does not own
 	}
 	exists, err := s.accountExists(ctx, u.Username)
 	if err != nil {
@@ -245,6 +261,18 @@ func (s *Service) Delete(ctx context.Context, userID string) error {
 	}
 	if !ValidateUsername(u.Username) {
 		return ErrInvalidUsername
+	}
+	protected, err := s.isProtectedAccount(ctx, u.Username)
+	if err != nil {
+		return err
+	}
+	if protected {
+		// The Linux account of that name belongs to the system (possibly the
+		// panel itself); drop only the panel's key records.
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM user_ssh_keys WHERE user_id = ?`, userID); err != nil {
+			return fmt.Errorf("delete ssh keys: %w", err)
+		}
+		return nil
 	}
 
 	result, err := s.exec.RunSudo(ctx, "userdel", "-r", u.Username)
@@ -325,6 +353,11 @@ func (s *Service) SyncOwnedWebsites(ctx context.Context, userID string) error {
 	if !u.SSHEnabled {
 		return nil
 	}
+	if protected, err := s.isProtectedAccount(ctx, u.Username); err != nil {
+		return err
+	} else if protected {
+		return nil
+	}
 	if exists, err := s.accountExists(ctx, u.Username); err != nil {
 		return err
 	} else if !exists {
@@ -389,6 +422,9 @@ func (s *Service) GrantWebsiteOwner(ctx context.Context, websiteID string) error
 	}
 	if !ValidateUsername(u.Username) {
 		return nil
+	}
+	if protected, err := s.isProtectedAccount(ctx, u.Username); err != nil || protected {
+		return err
 	}
 	exists, err := s.accountExists(ctx, u.Username)
 	if err != nil {
