@@ -24,6 +24,7 @@ import { dict as supervisor } from './domains/supervisor';
 import { dict as relupg } from './domains/relupg';
 import { dict as apprestart } from './domains/apprestart';
 import { dict as deploywebhook } from './domains/deploywebhook';
+import { dict as stack } from './domains/stack';
 
 export const translations: Record<'en' | 'id', Record<string, string>> = {
 	en: {
@@ -48,7 +49,8 @@ export const translations: Record<'en' | 'id', Record<string, string>> = {
 		...supervisor.en,
 		...relupg.en,
 		...apprestart.en,
-		...deploywebhook.en
+		...deploywebhook.en,
+		...stack.en
 	},
 	id: {
 		...core.id,
@@ -72,6 +74,7 @@ export const translations: Record<'en' | 'id', Record<string, string>> = {
 		...supervisor.id,
 		...relupg.id,
 		...apprestart.id,
-		...deploywebhook.id
+		...deploywebhook.id,
+		...stack.id
 	}
 };

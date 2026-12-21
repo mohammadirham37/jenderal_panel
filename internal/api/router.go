@@ -468,6 +468,8 @@ func NewRouter(deps Dependencies) http.Handler {
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/nginx-profile", websiteHandler.SetNginxProfile)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Put("/websites/{id}/stack", websiteHandler.ChangeStack)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/proxy", websiteHandler.SetProxy)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/force-https", websiteHandler.SetForceHTTPS)

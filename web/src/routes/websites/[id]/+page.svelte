@@ -28,6 +28,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import WebsiteChangeDomainModal from '#lib/components/WebsiteChangeDomainModal.svelte';
 	import WebsiteNginxCustomRules from '#lib/components/WebsiteNginxCustomRules.svelte';
+	import WebsiteStackSection from '#lib/components/WebsiteStackSection.svelte';
 import { toast } from '#lib/stores/toast.js';
 
 	// ─── Interfaces ───────────────────────────────────────────────────
@@ -1770,6 +1771,10 @@ import { toast } from '#lib/stores/toast.js';
 							{#if transferMsg}<p class="mt-2 text-xs text-green-400">{transferMsg}</p>{/if}
 							{#if transferError}<p class="mt-2 text-xs text-red-400">{transferError}</p>{/if}
 						</div>
+					{/if}
+
+					{#if canManageProtection}
+						<WebsiteStackSection {website} onchanged={loadWebsite} />
 					{/if}
 
 					{#if canCloneSite && website.status === 'active'}

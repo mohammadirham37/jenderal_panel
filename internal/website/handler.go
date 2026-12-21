@@ -779,6 +779,40 @@ func (h *Handler) SetNginxProfile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ChangeStack handles PUT /api/websites/{id}/stack: switch the website to
+// another technology while keeping its files, domains and certificates.
+func (h *Handler) ChangeStack(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var body ChangeStackRequest
+	if err := httputil.DecodeJSON(r, &body); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	before, err := h.svc.Get(r.Context(), id)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	site, err := h.svc.ChangeStack(r.Context(), id, body)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.logAction(r, "change_website_stack", id, "changed technology of "+site.Domain+" from "+stackLabel(before)+" to "+stackLabel(site))
+	httputil.JSON(w, http.StatusOK, site)
+}
+
+func stackLabel(w model.Website) string {
+	label := w.AppType
+	if w.AppRuntime != "" && w.AppRuntime != w.AppType {
+		label += "/" + w.AppRuntime
+	}
+	if w.PHPVersion != "" {
+		label += " (PHP " + w.PHPVersion + ")"
+	}
+	return label
+}
+
 // SetProxy handles PUT /api/websites/{id}/proxy: update the reverse-proxy
 // upstream and regenerate the vhost.
 func (h *Handler) SetProxy(w http.ResponseWriter, r *http.Request) {
