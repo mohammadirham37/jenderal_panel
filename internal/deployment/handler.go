@@ -1,7 +1,9 @@
 package deployment
 
 import (
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -36,24 +38,57 @@ func (h *Handler) logAction(r *http.Request, action, target, detail string) {
 
 // Deploy handles POST /api/websites/{id}/deployments.
 // It creates a new deployment and returns 202 Accepted.
+// maxWebhookBody caps the webhook payload read for signature checks.
+const maxWebhookBody = 5 << 20
+
 // Webhook handles POST /api/v1/websites/{id}/deploy-webhook — a public,
-// token-authenticated endpoint that git hosts call on push. It starts a
-// deployment using the website's stored repository and branch.
+// credential-authenticated endpoint that git hosts call on push. It starts a
+// deployment using the website's stored repository and branch. Accepted
+// credentials: X-Deploy-Token, Authorization: Bearer, X-Gitlab-Token, or an
+// HMAC-SHA256 signature (X-Hub-Signature-256 / X-Gitea-Signature). The
+// secret is never accepted in the URL, which would leak it into access logs.
 func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	token := r.Header.Get("X-Deploy-Token")
-	if token == "" {
-		token = r.URL.Query().Get("token")
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
+	if err != nil {
+		httputil.JSONError(w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "webhook payload is too large")
+		return
+	}
+	auth := WebhookAuth{Body: body}
+	for _, header := range []string{"X-Deploy-Token", "X-Gitlab-Token"} {
+		if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
+			auth.Token = v
+			break
+		}
+	}
+	if v := r.Header.Get("Authorization"); auth.Token == "" && strings.HasPrefix(v, "Bearer ") {
+		auth.Token = strings.TrimSpace(strings.TrimPrefix(v, "Bearer "))
+	}
+	for _, header := range []string{"X-Hub-Signature-256", "X-Gitea-Signature", "X-Gogs-Signature"} {
+		if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
+			auth.Signature = v
+			break
+		}
+	}
+	for _, header := range []string{"X-GitHub-Event", "X-Gitea-Event", "X-Gogs-Event", "X-Gitlab-Event"} {
+		if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
+			auth.Event = v
+			break
+		}
 	}
 
-	deployment, err := h.svc.WebhookDeploy(r.Context(), id, token)
+	result, err := h.svc.WebhookDeploy(r.Context(), id, auth)
 	if err != nil {
 		httputil.HandleError(w, err)
 		return
 	}
-
-	h.logAction(r, "deploy_webhook", id, "webhook started deployment "+deployment.ID)
-	httputil.JSON(w, http.StatusAccepted, map[string]string{"deployment_id": deployment.ID})
+	switch result.Status {
+	case "deploying":
+		h.logAction(r, "deploy_webhook", id, "webhook started deployment "+result.Deployment.ID)
+		httputil.JSON(w, http.StatusAccepted, map[string]string{"status": result.Status, "deployment_id": result.Deployment.ID})
+	default:
+		httputil.JSON(w, http.StatusOK, result)
+	}
 }
 
 // Deploy handles POST /api/websites/{id}/deploy.

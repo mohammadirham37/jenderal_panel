@@ -189,6 +189,8 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Get("/auth/captcha", authHandler.Captcha)
 		// Token-authenticated app restart for deploy scripts.
 		r.Post("/websites/{id}/app/restart-hook", appRestartHandler.Hook)
+		// Git host push webhook (token or HMAC signature authenticated).
+		r.Post("/websites/{id}/deploy-webhook", deployHandler.Webhook)
 
 		// Authenticated
 		r.Group(func(r chi.Router) {

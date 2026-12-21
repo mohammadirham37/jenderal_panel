@@ -2,8 +2,12 @@ package deployment
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -99,27 +103,92 @@ func (s *Service) Start(ctx context.Context) {
 	}()
 }
 
-// WebhookDeploy validates the deploy webhook token and starts a deployment
-// using the website's stored git repository and branch.
-func (s *Service) WebhookDeploy(ctx context.Context, websiteID, token string) (model.Deployment, error) {
+// WebhookAuth is what a git host sent to the deploy webhook.
+type WebhookAuth struct {
+	// Token is a plain shared secret: X-Deploy-Token, Authorization:
+	// Bearer, or GitLab's X-Gitlab-Token.
+	Token string
+	// Signature is an HMAC-SHA256 of Body keyed with the secret, hex encoded
+	// with or without the "sha256=" prefix: GitHub, Gitea, Forgejo and Gogs
+	// (X-Hub-Signature-256 / X-Gitea-Signature).
+	Signature string
+	// Event is the host's event name (X-GitHub-Event, X-Gitea-Event, ...).
+	Event string
+	Body  []byte
+}
+
+// WebhookResult says what the webhook did.
+type WebhookResult struct {
+	// Status is "deploying", "ignored" (push to another branch or a tag)
+	// or "pong" (the host's test delivery).
+	Status     string            `json:"status"`
+	Reason     string            `json:"reason,omitempty"`
+	Deployment *model.Deployment `json:"-"`
+}
+
+// verifyWebhook reports whether auth proves knowledge of secret.
+func verifyWebhook(secret string, a WebhookAuth) bool {
+	if secret == "" {
+		return false
+	}
+	if a.Token != "" && subtle.ConstantTimeCompare([]byte(a.Token), []byte(secret)) == 1 {
+		return true
+	}
+	if a.Signature != "" {
+		got, err := hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(a.Signature), "sha256="))
+		if err != nil {
+			return false
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(a.Body)
+		return hmac.Equal(got, mac.Sum(nil))
+	}
+	return false
+}
+
+// pushedRef extracts the "ref" of a push payload ("" when the body is not
+// a push event or not JSON).
+func pushedRef(body []byte) string {
+	var payload struct {
+		Ref string `json:"ref"`
+	}
+	if len(body) == 0 || json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	return payload.Ref
+}
+
+// WebhookDeploy authenticates a git host's webhook call and starts a
+// deployment of the website's stored repository and branch. Unknown sites,
+// sites without a webhook and bad credentials all answer forbidden, so the
+// public endpoint reveals nothing. Test deliveries answer "pong"; pushes to
+// another branch or tags are acknowledged and ignored.
+func (s *Service) WebhookDeploy(ctx context.Context, websiteID string, a WebhookAuth) (WebhookResult, error) {
 	var repo, branch, secret string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT git_repo, git_branch, deploy_webhook_secret FROM websites WHERE id = ?`,
+		`SELECT COALESCE(git_repo, ''), COALESCE(git_branch, ''), COALESCE(deploy_webhook_secret, '') FROM websites WHERE id = ?`,
 		websiteID,
 	).Scan(&repo, &branch, &secret)
 	if err == sql.ErrNoRows {
-		return model.Deployment{}, model.ErrNotFound
+		return WebhookResult{}, model.ErrForbidden
 	}
 	if err != nil {
-		return model.Deployment{}, fmt.Errorf("load website git config: %w", err)
+		return WebhookResult{}, fmt.Errorf("load website git config: %w", err)
 	}
-	if secret == "" || repo == "" {
-		return model.Deployment{}, model.NewValidationError("deploy webhook is not configured for this website")
+	if repo == "" || !verifyWebhook(secret, a) {
+		return WebhookResult{}, model.ErrForbidden
 	}
-	if subtle.ConstantTimeCompare([]byte(token), []byte(secret)) != 1 {
-		return model.Deployment{}, model.ErrForbidden
+	if strings.EqualFold(a.Event, "ping") {
+		return WebhookResult{Status: "pong"}, nil
 	}
-	return s.Deploy(ctx, websiteID, repo, branch)
+	if ref := pushedRef(a.Body); strings.HasPrefix(ref, "refs/") && ref != "refs/heads/"+branch {
+		return WebhookResult{Status: "ignored", Reason: ref + " is not the deployed branch " + branch}, nil
+	}
+	d, err := s.Deploy(ctx, websiteID, repo, branch)
+	if err != nil {
+		return WebhookResult{}, err
+	}
+	return WebhookResult{Status: "deploying", Deployment: &d}, nil
 }
 
 // Deploy creates a new deployment record in pending status and enqueues it for
