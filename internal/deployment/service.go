@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -146,16 +147,39 @@ func verifyWebhook(secret string, a WebhookAuth) bool {
 	return false
 }
 
-// pushedRef extracts the "ref" of a push payload ("" when the body is not
-// a push event or not JSON).
-func pushedRef(body []byte) string {
+// pushedRefs extracts the refs a push payload updates: the top-level "ref"
+// (GitHub, GitLab, Gitea, Forgejo, Gogs) or Bitbucket Cloud's
+// push.changes[].new. Empty when the body is not a push or not JSON.
+func pushedRefs(body []byte) []string {
 	var payload struct {
-		Ref string `json:"ref"`
+		Ref  string `json:"ref"`
+		Push struct {
+			Changes []struct {
+				New *struct {
+					Type string `json:"type"`
+					Name string `json:"name"`
+				} `json:"new"`
+			} `json:"changes"`
+		} `json:"push"`
 	}
 	if len(body) == 0 || json.Unmarshal(body, &payload) != nil {
-		return ""
+		return nil
 	}
-	return payload.Ref
+	if payload.Ref != "" {
+		return []string{payload.Ref}
+	}
+	var refs []string
+	for _, c := range payload.Push.Changes {
+		switch {
+		case c.New == nil: // branch or tag deleted
+			refs = append(refs, "refs/deleted")
+		case c.New.Type == "branch":
+			refs = append(refs, "refs/heads/"+c.New.Name)
+		case c.New.Type == "tag" || c.New.Type == "annotated_tag":
+			refs = append(refs, "refs/tags/"+c.New.Name)
+		}
+	}
+	return refs
 }
 
 // WebhookDeploy authenticates a git host's webhook call and starts a
@@ -181,8 +205,8 @@ func (s *Service) WebhookDeploy(ctx context.Context, websiteID string, a Webhook
 	if strings.EqualFold(a.Event, "ping") {
 		return WebhookResult{Status: "pong"}, nil
 	}
-	if ref := pushedRef(a.Body); strings.HasPrefix(ref, "refs/") && ref != "refs/heads/"+branch {
-		return WebhookResult{Status: "ignored", Reason: ref + " is not the deployed branch " + branch}, nil
+	if refs := pushedRefs(a.Body); len(refs) > 0 && !slices.Contains(refs, "refs/heads/"+branch) {
+		return WebhookResult{Status: "ignored", Reason: strings.Join(refs, ", ") + " is not the deployed branch " + branch}, nil
 	}
 	d, err := s.Deploy(ctx, websiteID, repo, branch)
 	if err != nil {

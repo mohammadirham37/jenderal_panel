@@ -173,40 +173,43 @@ type NetworkInterface struct {
 }
 
 type Website struct {
-	ID                 string `json:"id"`
-	Domain             string `json:"domain"`
-	AppType            string `json:"app_type"`
-	PHPVersion         string `json:"php_version"`
-	NodeVersion        string `json:"node_version"`
-	DocumentRoot       string `json:"document_root"`
-	WebUser            string `json:"web_user"`
-	Status             string `json:"status"`
-	ErrorMessage       string `json:"error_message"`
-	SSLEnabled         bool   `json:"ssl_enabled"`
-	ForceHTTPS         bool   `json:"force_https"`
-	Framework          string `json:"framework"`
-	FrameworkVersion   string `json:"framework_version"`
-	FrontendStack      string `json:"frontend_stack"`
-	InertiaAdapter     string `json:"inertia_adapter"`
-	ProjectVariant     string `json:"project_variant"`
-	SetupMode          string `json:"setup_mode"`
-	ProvisionStage     string `json:"provision_stage"`
-	ProvisionLog       string `json:"provision_log"`
-	NginxProfile       string `json:"nginx_profile"`
-	OctaneEnabled      bool   `json:"octane_enabled"`
-	OctanePort         int    `json:"octane_port"`
-	OctaneWorkers      int    `json:"octane_workers"`
-	GitRepo            string `json:"git_repo"`
-	GitBranch          string `json:"git_branch"`
-	AppRuntime         string `json:"app_runtime"`
-	AppPort            int    `json:"app_port"`
-	AppStartCommand    string `json:"app_start_command"`
-	AppBuildCommand    string `json:"app_build_command"`
-	ProxyScheme        string `json:"proxy_scheme"`
-	ProxyHost          string `json:"proxy_host"`
-	ProxyPort          int    `json:"proxy_port"`
-	DeployWebhookToken string `json:"deploy_webhook_token,omitempty"`
-	CreatedBy          string `json:"created_by"`
+	ID               string `json:"id"`
+	Domain           string `json:"domain"`
+	AppType          string `json:"app_type"`
+	PHPVersion       string `json:"php_version"`
+	NodeVersion      string `json:"node_version"`
+	DocumentRoot     string `json:"document_root"`
+	WebUser          string `json:"web_user"`
+	Status           string `json:"status"`
+	ErrorMessage     string `json:"error_message"`
+	SSLEnabled       bool   `json:"ssl_enabled"`
+	ForceHTTPS       bool   `json:"force_https"`
+	Framework        string `json:"framework"`
+	FrameworkVersion string `json:"framework_version"`
+	FrontendStack    string `json:"frontend_stack"`
+	InertiaAdapter   string `json:"inertia_adapter"`
+	ProjectVariant   string `json:"project_variant"`
+	SetupMode        string `json:"setup_mode"`
+	ProvisionStage   string `json:"provision_stage"`
+	ProvisionLog     string `json:"provision_log"`
+	NginxProfile     string `json:"nginx_profile"`
+	OctaneEnabled    bool   `json:"octane_enabled"`
+	OctanePort       int    `json:"octane_port"`
+	OctaneWorkers    int    `json:"octane_workers"`
+	GitRepo          string `json:"git_repo"`
+	GitBranch        string `json:"git_branch"`
+	AppRuntime       string `json:"app_runtime"`
+	AppPort          int    `json:"app_port"`
+	AppStartCommand  string `json:"app_start_command"`
+	AppBuildCommand  string `json:"app_build_command"`
+	ProxyScheme      string `json:"proxy_scheme"`
+	ProxyHost        string `json:"proxy_host"`
+	ProxyPort        int    `json:"proxy_port"`
+	// DeployWebhookToken is the webhook secret. Never serialized: it is
+	// shown once when generated; clients see DeployWebhookEnabled.
+	DeployWebhookToken   string `json:"-"`
+	DeployWebhookEnabled bool   `json:"deploy_webhook_enabled"`
+	CreatedBy            string `json:"created_by"`
 	// UserDomain is the domain WebUser was derived from when it differs
 	// from Domain (after a primary-domain change); empty otherwise.
 	UserDomain string `json:"-"`

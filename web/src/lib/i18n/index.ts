@@ -23,6 +23,7 @@ import { dict as tunnel } from './domains/tunnel';
 import { dict as supervisor } from './domains/supervisor';
 import { dict as relupg } from './domains/relupg';
 import { dict as apprestart } from './domains/apprestart';
+import { dict as deploywebhook } from './domains/deploywebhook';
 
 export const translations: Record<'en' | 'id', Record<string, string>> = {
 	en: {
@@ -46,7 +47,8 @@ export const translations: Record<'en' | 'id', Record<string, string>> = {
 		...tunnel.en,
 		...supervisor.en,
 		...relupg.en,
-		...apprestart.en
+		...apprestart.en,
+		...deploywebhook.en
 	},
 	id: {
 		...core.id,
@@ -69,6 +71,7 @@ export const translations: Record<'en' | 'id', Record<string, string>> = {
 		...tunnel.id,
 		...supervisor.id,
 		...relupg.id,
-		...apprestart.id
+		...apprestart.id,
+		...deploywebhook.id
 	}
 };

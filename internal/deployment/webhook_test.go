@@ -73,6 +73,15 @@ func TestWebhookPingAndOtherBranches(t *testing.T) {
 	if res, err := svc.WebhookDeploy(ctx, id, WebhookAuth{Event: "ping", Signature: sign(ping), Body: ping}); err != nil || res.Status != "pong" {
 		t.Errorf("ping: %+v %v", res, err)
 	}
+	// Bitbucket Cloud: push.changes[].new instead of a top-level ref.
+	bbMain := []byte(`{"push":{"changes":[{"new":{"type":"branch","name":"main"}}]}}`)
+	if res, err := svc.WebhookDeploy(ctx, id, WebhookAuth{Signature: sign(bbMain), Body: bbMain}); err != nil || res.Status != "deploying" {
+		t.Errorf("bitbucket main: %+v %v", res, err)
+	}
+	bbDev := []byte(`{"push":{"changes":[{"new":{"type":"branch","name":"develop"}}]}}`)
+	if res, err := svc.WebhookDeploy(ctx, id, WebhookAuth{Signature: sign(bbDev), Body: bbDev}); err != nil || res.Status != "ignored" {
+		t.Errorf("bitbucket develop: %+v %v", res, err)
+	}
 	for _, ref := range []string{"refs/heads/develop", "refs/tags/v1.0.0"} {
 		body := []byte(`{"ref":"` + ref + `"}`)
 		res, err := svc.WebhookDeploy(ctx, id, WebhookAuth{Signature: sign(body), Body: body})

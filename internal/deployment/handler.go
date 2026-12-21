@@ -70,7 +70,12 @@ func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	for _, header := range []string{"X-GitHub-Event", "X-Gitea-Event", "X-Gogs-Event", "X-Gitlab-Event"} {
+	// Bitbucket Cloud sends its HMAC-SHA256 as X-Hub-Signature: sha256=...
+	// (GitHub's legacy X-Hub-Signature is SHA-1 and is not accepted).
+	if v := strings.TrimSpace(r.Header.Get("X-Hub-Signature")); auth.Signature == "" && strings.HasPrefix(v, "sha256=") {
+		auth.Signature = v
+	}
+	for _, header := range []string{"X-GitHub-Event", "X-Gitea-Event", "X-Gogs-Event", "X-Gitlab-Event", "X-Event-Key"} {
 		if v := strings.TrimSpace(r.Header.Get(header)); v != "" {
 			auth.Event = v
 			break

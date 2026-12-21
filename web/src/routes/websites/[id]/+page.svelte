@@ -16,6 +16,7 @@
 	import WebsiteAppSection from '#lib/components/WebsiteAppSection.svelte';
 	import WebsiteGoBuildSection from '#lib/components/WebsiteGoBuildSection.svelte';
 	import WebsiteAppRestartAccess from '#lib/components/WebsiteAppRestartAccess.svelte';
+	import WebsiteDeployWebhook from '#lib/components/WebsiteDeployWebhook.svelte';
 	import WebsiteDiagnosticsSection from '#lib/components/WebsiteDiagnosticsSection.svelte';
 	import WebsiteBandwidthSection from '#lib/components/WebsiteBandwidthSection.svelte';
 	import { permissions, roles, user as authUser } from '#lib/stores/auth.js';
@@ -60,6 +61,9 @@ import { toast } from '#lib/stores/toast.js';
 		created_at: string;
 		created_by?: string;
 		owner_email?: string;
+		git_repo?: string;
+		git_branch?: string;
+		deploy_webhook_enabled?: boolean;
 	}
 
 	interface CommandPreset {
@@ -1552,6 +1556,10 @@ import { toast } from '#lib/stores/toast.js';
 	$effect(() => {
 		if (activeTab === 'Deployment' && !deploymentTabInitialized && website) {
 			deploymentTabInitialized = true;
+			// Start from the repository/branch the site last deployed (and
+			// the webhook deploys) instead of an empty form.
+			if (!repoUrl.trim() && website.git_repo) repoUrl = website.git_repo;
+			if (website.git_branch && (repoBranch === 'main' || !repoBranch.trim())) repoBranch = website.git_branch;
 			void loadSSHPort();
 			checkDeployKey();
 			loadDeployments();
@@ -2423,6 +2431,19 @@ import { toast } from '#lib/stores/toast.js';
 								<p class="text-xs text-gray-500 mt-2">{translate($language, 'wd.deploy.fix_hint')}</p>
 							</div>
 						{/if}
+
+						<div class="pt-4">
+							<WebsiteDeployWebhook
+								websiteID={website.id}
+								repo={repoUrl}
+								branch={repoBranch}
+								bind:storedRepo={website.git_repo}
+								bind:storedBranch={website.git_branch}
+								bind:enabled={website.deploy_webhook_enabled}
+								provider={gitProvider}
+								canUpdate={canUpdateWebsite}
+							/>
+						</div>
 					</div>
 
 					<!-- Deployment History -->

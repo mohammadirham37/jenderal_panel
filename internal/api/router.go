@@ -690,6 +690,8 @@ func NewRouter(deps Dependencies) http.Handler {
 				Post("/websites/{id}/deploy", deployHandler.Deploy)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Put("/websites/{id}/deploy-webhook", websiteHandler.ConfigureDeployWebhook)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Delete("/websites/{id}/deploy-webhook", websiteHandler.DisableDeployWebhook)
 			r.With(auth.RequirePermission(deps.RBAC, "deployments.view")).
 				Get("/websites/{id}/deployments", deployHandler.List)
 			r.With(auth.RequirePermission(deps.RBAC, "deployments.view")).

@@ -516,6 +516,17 @@ func (h *Handler) ConfigureDeployWebhook(w http.ResponseWriter, r *http.Request)
 	httputil.JSON(w, http.StatusOK, map[string]string{"secret": secret})
 }
 
+// DisableDeployWebhook handles DELETE /api/websites/{id}/deploy-webhook.
+func (h *Handler) DisableDeployWebhook(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := h.svc.DisableDeployWebhook(r.Context(), id); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.logAction(r, "disable_deploy_webhook", id, "disabled deploy webhook")
+	httputil.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 // OctaneStatus handles GET /api/websites/{id}/octane.
 func (h *Handler) OctaneStatus(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

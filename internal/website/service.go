@@ -521,6 +521,22 @@ func (s *Service) ConfigureDeployWebhook(ctx context.Context, id, repo, branch s
 	return secret, nil
 }
 
+// DisableDeployWebhook clears the webhook secret so the public webhook
+// rejects every call. The stored repository and branch stay for manual
+// deploys.
+func (s *Service) DisableDeployWebhook(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE websites SET deploy_webhook_secret = '', updated_at = ? WHERE id = ?`,
+		time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return fmt.Errorf("disable deploy webhook: %w", err)
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return model.ErrNotFound
+	}
+	return nil
+}
+
 // validGitRef accepts ordinary branch names (refs cannot contain spaces,
 // ~, ^, :, \, .., or start with /).
 func validGitRef(branch string) bool {
@@ -1950,6 +1966,7 @@ func scanWebsite(row *sql.Row) (model.Website, error) {
 	w.SSLEnabled = sslEnabled == 1
 	w.ForceHTTPS = forceHTTPS == 1
 	w.OctaneEnabled = octaneEnabled == 1
+	w.DeployWebhookEnabled = w.DeployWebhookToken != ""
 	w.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
 	w.UpdatedAt, _ = time.Parse(time.RFC3339, updatedStr)
 
@@ -1980,6 +1997,7 @@ func scanWebsiteRows(rows *sql.Rows) (model.Website, error) {
 	w.SSLEnabled = sslEnabled == 1
 	w.ForceHTTPS = forceHTTPS == 1
 	w.OctaneEnabled = octaneEnabled == 1
+	w.DeployWebhookEnabled = w.DeployWebhookToken != ""
 	w.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
 	w.UpdatedAt, _ = time.Parse(time.RFC3339, updatedStr)
 
