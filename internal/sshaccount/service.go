@@ -35,9 +35,34 @@ var ErrInvalidUsername = model.NewValidationError("username must be 1-32 charact
 
 // Service provisions panel users as SSH-capable Linux accounts.
 type Service struct {
-	db    *sql.DB
-	exec  executor.CommandExecutor
-	audit *audit.Service
+	db       *sql.DB
+	exec     executor.CommandExecutor
+	audit    *audit.Service
+	listener AccessListener
+}
+
+// AccessListener is told when an account's SSH access changes, so access
+// derived from it (the app restart sudoers rules) follows immediately.
+type AccessListener interface {
+	// AccountRevoked: the account was locked or deleted.
+	AccountRevoked(ctx context.Context, username string)
+	// AccountChanged: an account gained access or a site changed owner.
+	AccountChanged(ctx context.Context)
+}
+
+// SetAccessListener wires the optional access listener.
+func (s *Service) SetAccessListener(l AccessListener) { s.listener = l }
+
+func (s *Service) notifyRevoked(ctx context.Context, username string) {
+	if s.listener != nil {
+		s.listener.AccountRevoked(ctx, username)
+	}
+}
+
+func (s *Service) notifyChanged(ctx context.Context) {
+	if s.listener != nil {
+		s.listener.AccountChanged(ctx)
+	}
 }
 
 // NewService creates a new sshaccount Service.
@@ -134,6 +159,7 @@ func (s *Service) Provision(ctx context.Context, userID string) error {
 	}
 
 	_ = s.audit.Log(ctx, audit.LogEntry{Action: "ssh_account_provision", Module: "ssh", Target: u.Username, Detail: "provisioned SSH account " + u.Username})
+	s.notifyChanged(ctx)
 	return nil
 }
 
@@ -159,11 +185,13 @@ func (s *Service) Lock(ctx context.Context, userID string) error {
 		// Nothing to lock: the panel user has no Linux account (legacy
 		// users, or provisioning never completed). Already as good as
 		// locked.
+		s.notifyRevoked(ctx, u.Username)
 		return nil
 	}
 	if err := s.runSudoOK(ctx, "usermod", "-L", "-s", "/usr/sbin/nologin", u.Username); err != nil {
 		return fmt.Errorf("lock account: %w", err)
 	}
+	s.notifyRevoked(ctx, u.Username)
 	_ = s.audit.Log(ctx, audit.LogEntry{Action: "ssh_account_lock", Module: "ssh", Target: u.Username})
 	return nil
 }
@@ -192,6 +220,7 @@ func (s *Service) Resume(ctx context.Context, userID string) error {
 	if err := s.runSudoOK(ctx, "usermod", "-U", "-s", "/bin/bash", u.Username); err != nil {
 		return fmt.Errorf("unlock account: %w", err)
 	}
+	s.notifyChanged(ctx)
 	return nil
 }
 
@@ -283,6 +312,7 @@ func (s *Service) Delete(ctx context.Context, userID string) error {
 	if result.ExitCode != 0 && result.ExitCode != 6 {
 		return fmt.Errorf("delete account %s: %s", u.Username, strings.TrimSpace(result.Stderr))
 	}
+	s.notifyRevoked(ctx, u.Username)
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_ssh_keys WHERE user_id = ?`, userID); err != nil {
 		return fmt.Errorf("delete ssh keys: %w", err)
 	}
@@ -597,6 +627,7 @@ func (s *Service) RevokeWebsite(ctx context.Context, username, webUser string) e
 	}
 	_, _ = s.exec.RunSudo(ctx, "gpasswd", "-d", username, webUser)
 	s.removeDeployKey(ctx, username, webUser)
+	s.notifyChanged(ctx)
 	return nil
 }
 

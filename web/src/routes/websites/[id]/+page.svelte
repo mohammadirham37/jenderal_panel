@@ -15,6 +15,7 @@
 	import DependencyAuditPanel from '#lib/components/DependencyAuditPanel.svelte';
 	import WebsiteAppSection from '#lib/components/WebsiteAppSection.svelte';
 	import WebsiteGoBuildSection from '#lib/components/WebsiteGoBuildSection.svelte';
+	import WebsiteAppRestartAccess from '#lib/components/WebsiteAppRestartAccess.svelte';
 	import WebsiteDiagnosticsSection from '#lib/components/WebsiteDiagnosticsSection.svelte';
 	import WebsiteBandwidthSection from '#lib/components/WebsiteBandwidthSection.svelte';
 	import { permissions, roles, user as authUser } from '#lib/stores/auth.js';
@@ -2934,6 +2935,7 @@ ab -n 2000 -c 50 https://{website?.domain ?? 'domain-anda.com'}/</pre>
 
 			{:else if activeTab === 'App'}
 				<WebsiteAppSection websiteID={website.id} domain={website.domain} nodeVersion={website.node_version} runtime={website.app_type} />
+				<WebsiteAppRestartAccess websiteID={website.id} canUpdate={canUpdateWebsite} />
 
 			{:else if activeTab === 'WP Toolkit'}
 				<WebsiteWpToolkitSection websiteID={website.id} domain={website.domain} />

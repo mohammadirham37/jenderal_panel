@@ -15,6 +15,7 @@ import (
 
 	"github.com/mohammadirham37/jenderal_panel/internal/alert"
 	"github.com/mohammadirham37/jenderal_panel/internal/api"
+	"github.com/mohammadirham37/jenderal_panel/internal/apprestart"
 	"github.com/mohammadirham37/jenderal_panel/internal/audit"
 	"github.com/mohammadirham37/jenderal_panel/internal/auth"
 	"github.com/mohammadirham37/jenderal_panel/internal/backup"
@@ -342,6 +343,8 @@ func cmdServe() {
 	// Node runtime changes must rewrite the website's own app unit too.
 	nodeSvc.SetWebsiteAppRefresher(websiteSvc.RefreshNodeAppUnit)
 	panelDomainSvc := paneldomain.NewService(db, exec, auditSvc)
+	appRestartSvc := apprestart.NewService(db, exec, auditSvc, sshAccountSvc, websiteSvc)
+	sshAccountSvc.SetAccessListener(appRestartSvc)
 	if cfg.Server.TLS.Enabled {
 		// The panel serves TLS on the upstream port (self-signed), so the
 		// vhosts must proxy over HTTPS to avoid "400 Bad Request" from the
@@ -460,6 +463,7 @@ func cmdServe() {
 		GoRuntimeSvc:    goRuntimeSvc,
 		RuntimeBinSvc:   runtimeBinSvc,
 		PanelDomainSvc:  panelDomainSvc,
+		AppRestartSvc:   appRestartSvc,
 		DB:              db,
 		StaticHandler:   staticHandler(),
 	})
@@ -513,6 +517,7 @@ func cmdServe() {
 		}
 	}()
 	sshAccountSvc.Start(bgCtx)
+	appRestartSvc.Start(bgCtx)
 
 	// Bring the shared WAF rules file up to date (audit logging for the
 	// per-site protection report) without waiting for a WAF toggle.

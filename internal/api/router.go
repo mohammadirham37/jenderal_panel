@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/alert"
+	"github.com/mohammadirham37/jenderal_panel/internal/apprestart"
 	"github.com/mohammadirham37/jenderal_panel/internal/audit"
 	"github.com/mohammadirham37/jenderal_panel/internal/auth"
 	"github.com/mohammadirham37/jenderal_panel/internal/backup"
@@ -98,6 +99,7 @@ type Dependencies struct {
 	MalwareSvc      *malware.Service
 	MalwareRepo     *malware.Repository
 	PanelDomainSvc  *paneldomain.Service
+	AppRestartSvc   *apprestart.Service
 	RuntimeBinSvc   *runtimebin.Service
 	TrafficGuardSvc *trafficguard.Service
 	SecuritySetup   *security.SetupService
@@ -177,6 +179,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	malwareHandler := malware.NewHandler(deps.MalwareSvc, deps.MalwareRepo, deps.Tasks, deps.AuditSvc)
 	trafficHandler := trafficguard.NewHandler(deps.TrafficGuardSvc, deps.Tasks, deps.AuditSvc)
 	panelDomainHandler := paneldomain.NewHandler(deps.PanelDomainSvc)
+	appRestartHandler := apprestart.NewHandler(deps.AppRestartSvc, deps.AuditSvc)
 	runtimeBinHandler := runtimebin.NewHandler(deps.RuntimeBinSvc)
 
 	// API routes
@@ -184,6 +187,8 @@ func NewRouter(deps Dependencies) http.Handler {
 		// Public
 		r.Post("/auth/login", authHandler.Login)
 		r.Get("/auth/captcha", authHandler.Captcha)
+		// Token-authenticated app restart for deploy scripts.
+		r.Post("/websites/{id}/app/restart-hook", appRestartHandler.Hook)
 
 		// Authenticated
 		r.Group(func(r chi.Router) {
@@ -564,6 +569,15 @@ func NewRouter(deps Dependencies) http.Handler {
 				Post("/websites/{id}/app/go-cache/clear", websiteHandler.ClearGoCache)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Post("/websites/{id}/app/{action}", websiteHandler.AppAction)
+			// Restart the app outside the panel: SSH sudo rule + token.
+			r.With(auth.RequirePermission(deps.RBAC, "websites.view")).
+				Get("/websites/{id}/app/restart-access", appRestartHandler.Status)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Put("/websites/{id}/app/restart-access", appRestartHandler.SetSSH)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Post("/websites/{id}/app/restart-token", appRestartHandler.GenerateToken)
+			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
+				Delete("/websites/{id}/app/restart-token", appRestartHandler.RevokeToken)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).
 				Post("/websites/{id}/benchmark", websiteHandler.Benchmark)
 			r.With(auth.RequirePermission(deps.RBAC, "websites.update")).

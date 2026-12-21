@@ -158,3 +158,18 @@ func (s *Service) HealServiceAccount(ctx context.Context) error {
 	}
 	return nil
 }
+
+// IsManagedAccount reports whether username is a panel-managed SSH account
+// that exists on the system: a valid panel username, not a protected system
+// or panel service account, and present in the passwd database. Callers
+// granting privileges to the account (e.g. the app-restart sudoers rule)
+// must check this first.
+func (s *Service) IsManagedAccount(ctx context.Context, username string) (bool, error) {
+	if !ValidateUsername(username) {
+		return false, nil
+	}
+	if protected, err := s.isProtectedAccount(ctx, username); err != nil || protected {
+		return false, err
+	}
+	return s.accountExists(ctx, username)
+}

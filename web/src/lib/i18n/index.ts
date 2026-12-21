@@ -22,6 +22,7 @@ import { dict as disk } from './domains/disk';
 import { dict as tunnel } from './domains/tunnel';
 import { dict as supervisor } from './domains/supervisor';
 import { dict as relupg } from './domains/relupg';
+import { dict as apprestart } from './domains/apprestart';
 
 export const translations: Record<'en' | 'id', Record<string, string>> = {
 	en: {
@@ -44,7 +45,8 @@ export const translations: Record<'en' | 'id', Record<string, string>> = {
 		...disk.en,
 		...tunnel.en,
 		...supervisor.en,
-		...relupg.en
+		...relupg.en,
+		...apprestart.en
 	},
 	id: {
 		...core.id,
@@ -66,6 +68,7 @@ export const translations: Record<'en' | 'id', Record<string, string>> = {
 		...disk.id,
 		...tunnel.id,
 		...supervisor.id,
-		...relupg.id
+		...relupg.id,
+		...apprestart.id
 	}
 };
