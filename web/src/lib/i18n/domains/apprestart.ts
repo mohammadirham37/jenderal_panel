@@ -12,6 +12,9 @@ const en = {
 		'Installs a sudo rule for the SSH account {user} that allows only these two commands for this site, validated with visudo. Nothing else, no general sudo.',
 	'apprst.sshNoUser': 'This site has no owner with an SSH account yet.',
 	'apprst.sshActive': 'Active: {user} can run:',
+	'apprst.journalOff': 'Recording SSH restarts in the activity log is turned off (setting app_restart.journal_watch).',
+	'apprst.journalLarge':
+		'The systemd journal on this server is {size}; reading it is slow on small servers. Consider SystemMaxUse=200M in /etc/systemd/journald.conf (the panel does not change it).',
 	'apprst.sshPending': 'Turned on, but not active yet:',
 	'apprst.sshOnToast': 'SSH restart access saved',
 	'apprst.sshOffToast': 'SSH restart access removed',
@@ -45,6 +48,9 @@ const id: Record<keyof typeof en, string> = {
 		'Memasang aturan sudo untuk akun SSH {user} yang hanya mengizinkan dua perintah ini untuk situs ini, divalidasi dengan visudo. Tidak ada perintah lain, tanpa sudo umum.',
 	'apprst.sshNoUser': 'Situs ini belum punya pemilik dengan akun SSH.',
 	'apprst.sshActive': 'Aktif: {user} dapat menjalankan:',
+	'apprst.journalOff': 'Pencatatan restart lewat SSH ke log aktivitas sedang dimatikan (pengaturan app_restart.journal_watch).',
+	'apprst.journalLarge':
+		'Journal systemd di server ini berukuran {size}; membacanya lambat di server kecil. Pertimbangkan SystemMaxUse=200M di /etc/systemd/journald.conf (panel tidak mengubahnya).',
 	'apprst.sshPending': 'Sudah dinyalakan, tetapi belum aktif:',
 	'apprst.sshOnToast': 'Akses restart SSH disimpan',
 	'apprst.sshOffToast': 'Akses restart SSH dihapus',

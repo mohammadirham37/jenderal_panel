@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +31,9 @@ type fakeHost struct {
 	calls      []string
 	visudoFail bool
 	journal    string
+	// journalExit/journalStderr are what the follower's journalctl returns.
+	journalExit   int
+	journalStderr string
 }
 
 func newFakeHost() *fakeHost {
@@ -78,6 +84,18 @@ func (h *fakeHost) exec() *executor.MockExecutor {
 				return &executor.Result{Stdout: h.journal}, nil
 			}
 			return ok()
+		},
+		RunSudoStreamSplitFunc: func(_ context.Context, stdout, stderr io.Writer, name string, args ...string) (int, error) {
+			h.mu.Lock()
+			h.calls = append(h.calls, name+" "+strings.Join(args, " "))
+			journal, exit, errText := h.journal, h.journalExit, h.journalStderr
+			h.mu.Unlock()
+			if name != "journalctl" {
+				return 0, nil
+			}
+			_, _ = io.WriteString(stdout, journal)
+			_, _ = io.WriteString(stderr, errText)
+			return exit, nil
 		},
 		RunSudoWithInputFunc: func(_ context.Context, input, name string, args ...string) (*executor.Result, error) {
 			h.mu.Lock()
@@ -359,15 +377,25 @@ func TestParseSudoRestart(t *testing.T) {
 	}
 }
 
-func TestScanSSHRestartsLogsActivityOnce(t *testing.T) {
+func journalCalls(h *fakeHost) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "journalctl ") && strings.Contains(c, "--follow") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestJournalFollowerLogsEachRestartOnce(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.host.journal = `{"__CURSOR":"c1","__REALTIME_TIMESTAMP":"1766300000000000","MESSAGE":"smaba : TTY=pts/0 ; PWD=/home/smaba ; USER=root ; COMMAND=/usr/bin/systemctl restart jenderal-app-` + siteID + `"}
 {"__CURSOR":"c2","__REALTIME_TIMESTAMP":"1766300001000000","MESSAGE":"smaba : command not allowed ; TTY=pts/0 ; PWD=/home/smaba ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx"}
 `
-	if err := f.svc.ScanSSHRestarts(ctx); err != nil {
-		t.Fatal(err)
-	}
+	_ = f.svc.followJournal(ctx)
 	var n int
 	var userID, detail string
 	_ = f.db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action = 'app_restart_ssh'`).Scan(&n)
@@ -375,24 +403,102 @@ func TestScanSSHRestartsLogsActivityOnce(t *testing.T) {
 	if n != 1 || userID != "u-smaba" || !strings.Contains(detail, "smaba restarted the app of belajar.example.sch.id over SSH") {
 		t.Fatalf("audit: n=%d user=%q detail=%q", n, userID, detail)
 	}
-	var cursor string
-	_ = f.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, journalCursorSetting).Scan(&cursor)
-	if cursor != "c2" {
+	if cursor := f.svc.savedCursor(ctx); cursor != "c2" {
 		t.Fatalf("cursor = %q, want c2", cursor)
 	}
-	// The next scan resumes after the cursor.
+
+	// A restarted follower (panel restart, journalctl died) resumes after
+	// the saved position and logs nothing twice.
 	f.host.journal = ""
-	if err := f.svc.ScanSSHRestarts(ctx); err != nil {
+	_ = f.svc.followJournal(ctx)
+	calls := journalCalls(f.host)
+	if len(calls) != 2 || !strings.Contains(calls[1], "--after-cursor=c2") {
+		t.Fatalf("follower calls = %v, want the second to resume after c2", calls)
+	}
+	_ = f.db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action = 'app_restart_ssh'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("restart logged %d times", n)
+	}
+}
+
+func TestJournalFollowerDropsARejectedCursor(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.svc.saveCursor(ctx, "s=gone;i=1"); err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, c := range f.host.calls {
-		if strings.HasPrefix(c, "journalctl ") && strings.Contains(c, "--after-cursor=c2") {
-			found = true
+	f.host.journalExit = 1
+	f.host.journalStderr = "Failed to seek to cursor: Invalid argument"
+	if err := f.svc.followJournal(ctx); err == nil {
+		t.Fatal("want an error for a rejected cursor")
+	}
+	if cursor := f.svc.savedCursor(ctx); cursor != "" {
+		t.Fatalf("cursor = %q, want it cleared", cursor)
+	}
+	f.host.journalExit, f.host.journalStderr = 0, ""
+	_ = f.svc.followJournal(ctx)
+	calls := journalCalls(f.host)
+	if last := calls[len(calls)-1]; strings.Contains(last, "--after-cursor") || !strings.Contains(last, "--since=@") {
+		t.Fatalf("restart after a rejected cursor = %q, want a short --since window", last)
+	}
+}
+
+func TestJournalArgsBoundTheStartingPoint(t *testing.T) {
+	now := time.Unix(1766300000, 0)
+	recent := "s=a;i=1;b=b;m=1;t=" + strconv.FormatInt(now.Add(-time.Hour).UnixMicro(), 16) + ";x=1"
+	old := "s=a;i=1;b=b;m=1;t=" + strconv.FormatInt(now.Add(-72*time.Hour).UnixMicro(), 16) + ";x=1"
+	for _, c := range []struct{ cursor, want string }{
+		{"", "--since=@" + strconv.FormatInt(now.Add(-journalStartWindow).Unix(), 10)},
+		{recent, "--after-cursor=" + recent},
+		{old, "--since=@" + strconv.FormatInt(now.Add(-journalMaxCursorAge).Unix(), 10)},
+	} {
+		args := journalArgs(c.cursor, now)
+		if got := args[len(args)-1]; got != c.want {
+			t.Errorf("cursor %q: last arg = %q, want %q", c.cursor, got, c.want)
+		}
+		if !slices.Contains(args, "--follow") || !slices.Contains(args, "sudo") {
+			t.Errorf("args %v must follow the sudo identifier", args)
 		}
 	}
-	if !found {
-		t.Fatal("second scan must resume after the stored cursor")
+}
+
+func TestJournalWatchSetting(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if !f.svc.JournalWatchEnabled(ctx) {
+		t.Fatal("journal watch must default to on")
+	}
+	mustExec(t, f.db, `INSERT INTO settings (key, value, updated_at) VALUES (?, 'off', '') ON CONFLICT(key) DO UPDATE SET value = 'off'`, journalWatchSetting)
+	if f.svc.JournalWatchEnabled(ctx) {
+		t.Fatal("off must disable the journal watch")
+	}
+	// A disabled watcher never starts journalctl and stops with its context.
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { f.svc.watchJournal(ctx); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watchJournal did not stop with its context")
+	}
+	if calls := journalCalls(f.host); len(calls) != 0 {
+		t.Fatalf("journalctl started while disabled: %v", calls)
+	}
+}
+
+func TestParseDiskUsage(t *testing.T) {
+	gib := 4.7
+	for in, want := range map[string]int64{
+		"Archived and active journals take up 4.7G in the file system.":   int64(gib * 1024 * 1024 * 1024),
+		"Archived and active journals take up 200.0M in the file system.": 200 * 1024 * 1024,
+		"Journals take up 512B on disk.":                                  512,
+		"garbage":                                                         0,
+	} {
+		if got := parseDiskUsage(in); got != want {
+			t.Errorf("parseDiskUsage(%q) = %d, want %d", in, got, want)
+		}
 	}
 }
 

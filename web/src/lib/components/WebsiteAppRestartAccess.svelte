@@ -16,6 +16,8 @@
 		token_set: boolean;
 		token_created_at?: string;
 		hook_path: string;
+		journal_watch?: boolean;
+		journal_size_bytes?: number;
 	}
 
 	interface Props {
@@ -164,6 +166,14 @@
 						</p>
 					{/if}
 					<pre class="mt-2 overflow-x-auto rounded-md bg-gray-950 px-3 py-2 font-mono text-xs text-gray-200">{status.commands.map((c) => `sudo ${c}`).join('\n')}</pre>
+					{#if status.journal_watch === false}
+						<p class="mt-2 text-xs text-gray-400">{translate($language, 'apprst.journalOff')}</p>
+					{/if}
+					{#if status.journal_size_bytes}
+						<p class="mt-2 text-xs text-yellow-300">
+							{translate($language, 'apprst.journalLarge').replace('{size}', (status.journal_size_bytes / 1024 ** 3).toFixed(1) + ' GiB')}
+						</p>
+					{/if}
 				{/if}
 			</div>
 

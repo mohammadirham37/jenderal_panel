@@ -21,7 +21,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -29,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mohammadirham37/jenderal_panel/internal/audit"
@@ -47,6 +47,8 @@ const (
 	tokenPrefix = "jrt_"
 
 	journalCursorSetting = "app_restart.journal_cursor"
+	// journalWatchSetting turns the SSH restart journal reader off ("off").
+	journalWatchSetting = "app_restart.journal_watch"
 )
 
 // appTypes are the website types that run a jenderal-app systemd unit.
@@ -79,8 +81,11 @@ type Service struct {
 	accounts AccountChecker
 	apps     AppRestarter
 
-	// mu serializes reconciles and journal scans.
+	// mu serializes reconciles.
 	mu sync.Mutex
+
+	// journalUsage is the last measured journal size in bytes (0 = unknown).
+	journalUsage atomic.Int64
 }
 
 // NewService creates the app restart access service.
@@ -201,6 +206,11 @@ type Status struct {
 	TokenSet       bool     `json:"token_set"`
 	TokenCreatedAt string   `json:"token_created_at,omitempty"`
 	HookPath       string   `json:"hook_path"`
+	// JournalWatch reports whether SSH restarts are read from the journal
+	// (setting app_restart.journal_watch); JournalSize is the journal size
+	// in bytes when it is large enough to warn about, else 0.
+	JournalWatch bool  `json:"journal_watch"`
+	JournalSize  int64 `json:"journal_size_bytes,omitempty"`
 }
 
 // HookPath is the public restart hook endpoint of a website.
@@ -223,6 +233,10 @@ func (s *Service) Status(ctx context.Context, websiteID string) (Status, error) 
 		TokenSet:       st.TokenHash != "",
 		TokenCreatedAt: st.TokenCreatedAt,
 		HookPath:       HookPath(st.ID),
+		JournalWatch:   s.JournalWatchEnabled(ctx),
+	}
+	if n := s.journalUsage.Load(); n >= journalSizeWarn {
+		out.JournalSize = n
 	}
 	if st.SSHEnabled {
 		blocker, err := s.sshBlocker(ctx, st)
@@ -564,74 +578,6 @@ func parseSudoRestart(message string, at time.Time) (sudoRestart, bool) {
 	return sudoRestart{User: m[1], WebsiteID: m[3], At: at}, true
 }
 
-type journalEntry struct {
-	Cursor   string `json:"__CURSOR"`
-	Realtime string `json:"__REALTIME_TIMESTAMP"`
-	Message  any    `json:"MESSAGE"`
-}
-
-// ScanSSHRestarts reads new sudo journal entries and records every app
-// restart made over SSH in the activity log (who, which site, when).
-func (s *Service) ScanSSHRestarts(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	var cursor string
-	_ = s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, journalCursorSetting).Scan(&cursor)
-	args := []string{"-t", "sudo", "-o", "json", "--no-pager", "-q"}
-	if cursor != "" {
-		args = append(args, "--after-cursor="+cursor)
-	} else {
-		args = append(args, "--since=-15min")
-	}
-	result, err := s.exec.RunSudo(ctx, "journalctl", args...)
-	if err != nil {
-		return fmt.Errorf("read sudo journal: %w", err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("read sudo journal: %s", strings.TrimSpace(result.Stderr))
-	}
-
-	last := ""
-	for line := range strings.SplitSeq(result.Stdout, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var e journalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
-		if e.Cursor != "" {
-			last = e.Cursor
-		}
-		message, ok := e.Message.(string)
-		if !ok {
-			continue
-		}
-		at := time.Now().UTC()
-		var usec int64
-		if _, err := fmt.Sscanf(e.Realtime, "%d", &usec); err == nil && usec > 0 {
-			at = time.UnixMicro(usec).UTC()
-		}
-		restart, ok := parseSudoRestart(message, at)
-		if !ok {
-			continue
-		}
-		s.logSSHRestart(ctx, restart)
-	}
-	if last != "" && last != cursor {
-		_, err := s.db.ExecContext(ctx,
-			`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-			journalCursorSetting, last, time.Now().UTC().Format(time.RFC3339))
-		if err != nil {
-			return fmt.Errorf("save journal cursor: %w", err)
-		}
-	}
-	return nil
-}
-
 func (s *Service) logSSHRestart(ctx context.Context, r sudoRestart) {
 	var userID, domain string
 	_ = s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, r.User).Scan(&userID)
@@ -644,31 +590,26 @@ func (s *Service) logSSHRestart(ctx context.Context, r sudoRestart) {
 	_ = s.audit.Log(ctx, audit.LogEntry{UserID: userID, Action: "app_restart_ssh", Module: "website", Target: target, Detail: detail, IP: "ssh"})
 }
 
-// Start reconciles the sudoers rules now and every five minutes, and reads
-// SSH restarts from the journal every minute.
+// Start reconciles the sudoers rules now and every five minutes, and follows
+// the sudo journal for SSH restarts (see journalwatch.go).
 func (s *Service) Start(ctx context.Context) {
 	go func() {
 		if err := s.Reconcile(ctx); err != nil {
 			log.Printf("app restart access: reconcile: %v", err)
 		}
-		ticker := time.NewTicker(time.Minute)
+		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
-		tick := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				tick++
-				if err := s.ScanSSHRestarts(ctx); err != nil {
-					log.Printf("app restart access: journal scan: %v", err)
-				}
-				if tick%5 == 0 {
-					if err := s.Reconcile(ctx); err != nil {
-						log.Printf("app restart access: reconcile: %v", err)
-					}
+				if err := s.Reconcile(ctx); err != nil {
+					log.Printf("app restart access: reconcile: %v", err)
 				}
 			}
 		}
 	}()
+	go s.watchJournal(ctx)
+	go s.watchJournalSize(ctx)
 }

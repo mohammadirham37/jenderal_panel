@@ -147,10 +147,10 @@ func (e *Executor) RunSudoWithInputStream(ctx context.Context, stdin io.Reader, 
 // stream executes a command whose stdout streams into out (nil discards),
 // stderr into stderrW (nil discards), and stdin from in (nil for no input).
 //
-// It deliberately skips the graceful-cancellation setup used by Run: a
+// Commands with stdin skip the graceful-cancellation setup used by Run: a
 // non-nil Cancel makes os/exec close the child's stdin as soon as Wait is
-// entered, which would starve stdin-streaming commands of their input. The
-// command is still killed when ctx is canceled (CommandContext default).
+// entered, which would starve stdin-streaming commands of their input. They
+// are still killed when ctx is canceled (CommandContext default).
 func (e *Executor) stream(ctx context.Context, out io.Writer, stderrW io.Writer, in io.Reader, name string, args ...string) (int, error) {
 	return e.streamWithEnv(ctx, nil, out, stderrW, in, name, args...)
 }
@@ -173,6 +173,12 @@ func (e *Executor) streamWithEnv(ctx context.Context, env []string, out io.Write
 	}
 	if in != nil {
 		cmd.Stdin = in
+	} else {
+		// Without stdin the graceful cancellation is safe: sudo receives
+		// SIGTERM and forwards it, so a long-running child (journalctl
+		// --follow) stops with the context instead of outliving a
+		// SIGKILLed sudo.
+		configureGracefulCancellation(cmd)
 	}
 	if err := cmd.Start(); err != nil {
 		return -1, err
